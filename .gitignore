@@ -1,0 +1,18 @@
+# Grain
+*.gro
+*.wasm
+*.wat
+*.mashtree
+*.modsig
+target/
+libs/tzdata
+
+# Nix
+.direnv/
+
+# Profiling
+wasmtime-guest-profile.json
+
+# Mac
+.DS_Store
+local/

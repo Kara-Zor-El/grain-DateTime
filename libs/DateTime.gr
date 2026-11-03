@@ -1,0 +1,896 @@
+/**
+ * A representation of a date and time.
+ * 
+ * TODO: More docs and examples
+ * 
+ */
+module DateTime
+
+from "@std/int64" include Int64
+from "@std/list" include List
+from "@std/number" include Number
+from "@std/string" include String
+from "@std/char" include Char
+from "@std/array" include Array
+from "./DateTimeError.gr" include DateTimeError
+from "./Iso.gr" include Iso
+from "./Date.gr" include Date
+use Date.{ type Overflow }
+from "./Time.gr" include Time
+from "./Instant.gr" include Instant
+from "./TimeZone.gr" include TimeZone
+from "./TzDatabase.gr" include TzDatabase
+use TzDatabase.{ type ZoneTransition }
+from "./Duration.gr" include Duration
+use Duration.{ type Duration }
+from "./Period.gr" include Period
+use Period.{ type Period }
+from "./LeapSeconds.gr" include LeapSeconds
+from "./System.gr" include System
+
+/**
+ * Disambiguation for DST overlaps and gaps during conversions
+ */
+provide enum Disambiguation {
+  Compatible,
+  Earlier,
+  Later,
+  Reject,
+}
+
+/**
+ * A date and time, and optionally a timezone
+ *
+ * `zone` and `instant` are both `None` or both `Some`. With a zone, the
+ * fields are the wall time of `instant` in that timezone. Build values with
+ * `make`, `of`, `parse`, `fromInstant` or `now`.
+ */
+provide record DateTime {
+  date: Date.Date,
+  time: Time.Time,
+  zone: Option<TimeZone.TimeZone>,
+  instant: Option<Instant.Instant>,
+}
+
+let offsetNanos = seconds => {
+  use Int64.{ (*) }
+  Int64.fromNumber(seconds) * Time.nanosPerSecond
+}
+
+let minuteNanos = minutes => {
+  use Int64.{ (*) }
+  Int64.fromNumber(minutes) * Time.nanosPerMinute
+}
+
+let rec lastNanos = xs => {
+  match (xs) {
+    [only] => only,
+    [_, ...rest] => lastNanos(rest),
+    [] => 0L,
+  }
+}
+
+/**
+ * Instants at which this local time (as UTC nanoseconds) is actually observed
+ * in the zone. Sorted ascending. Empty when it falls in a DST gap.
+ */
+let instantsFor = (zone: TimeZone.TimeZone, local: Int64) => {
+  use Int64.{ (-) }
+  let rec collect = (offsets, acc) => {
+    match (offsets) {
+      [] => acc,
+      [off, ...rest] => {
+        let cand = local - offsetNanos(off)
+        let acc2 = match (
+          TimeZone.offsetSecondsAt(zone, { epochNanos: cand, }: Instant.Instant)
+        ) {
+          Ok(actual) => if (actual == off) [cand, ...acc] else acc,
+          Err(_) => acc,
+        }
+        collect(rest, acc2)
+      },
+    }
+  }
+  List.unique(List.sort(collect(TimeZone.knownOffsetSeconds(zone), [])))
+}
+
+let instantOf = (nanos: Int64) => { epochNanos: nanos, }: Instant.Instant
+
+/**
+ * Convert local wall time (UTC nanoseconds) in a zone to an Instant.
+ *
+ * Overlaps pick the earlier instant for `Compatible` and `Earlier`, the later
+ * for `Later`. A gap shifts the wall time by the size of the gap: forward for
+ * `Compatible` and `Later`, backward for `Earlier`. `Reject` fails both.
+ */
+let resolveLocal = (
+  zone: TimeZone.TimeZone,
+  local: Int64,
+  disambiguation: Disambiguation,
+) => {
+  use Int64.{ (+), (*) }
+  match (zone) {
+    TimeZone.Utc | TimeZone.FixedOffset(_) => {
+      match (TimeZone.offsetMinutesFixed(zone)) {
+        Err(err) => Err(err),
+        Ok(off) => Ok(instantOf(Int64.(-)(local, minuteNanos(off)))),
+      }
+    },
+    TimeZone.Iana(_) => {
+      let instants = instantsFor(zone, local)
+      match (instants) {
+        [only] => Ok(instantOf(only)),
+        [first, ..._] => {
+          match (disambiguation) {
+            Later => Ok(instantOf(lastNanos(instants))),
+            Reject =>
+              Err(DateTimeError.Ambiguous("Local time is ambiguous in zone")),
+            Earlier | Compatible => Ok(instantOf(first)),
+          }
+        },
+        [] => {
+          match (disambiguation) {
+            Reject =>
+              Err(DateTimeError.Skipped("Local time skipped by DST gap")),
+            _ => {
+              let before = Int64.(-)(local, Time.nanosPerDay)
+              let after = local + Time.nanosPerDay
+              match (
+                (
+                  TimeZone.offsetSecondsAt(zone, instantOf(before)),
+                  TimeZone.offsetSecondsAt(zone, instantOf(after)),
+                )
+              ) {
+                (Ok(offBefore), Ok(offAfter)) => {
+                  let delta = offAfter - offBefore
+                  if (delta == 0) {
+                    Err(DateTimeError.Skipped("Local time skipped by DST gap"))
+                  } else {
+                    let shiftBy = match (disambiguation) {
+                      Earlier => 0 - delta,
+                      _ => delta,
+                    }
+                    let shifted = instantsFor(
+                      zone,
+                      local + Int64.fromNumber(shiftBy) * Time.nanosPerSecond
+                    )
+                    match (shifted) {
+                      [] =>
+                        Err(
+                          DateTimeError.Skipped("Local time skipped by DST gap"),
+                        ),
+                      [head, ..._] => {
+                        let chosen = match (disambiguation) {
+                          Earlier => head,
+                          _ => lastNanos(shifted),
+                        }
+                        Ok(instantOf(chosen))
+                      },
+                    }
+                  }
+                },
+                _ =>
+                  Err(DateTimeError.Skipped("Local time skipped by DST gap")),
+              }
+            },
+          }
+        },
+      }
+    },
+  }
+}
+
+/**
+ * Instant for a wall time whose actual offset is `offsetMinutes`. Unlike
+ * `resolveLocal`, a gap or a non-matching offset is an error
+ */
+let resolveAtOffset = (
+  zone: TimeZone.TimeZone,
+  local: Int64,
+  offsetMinutes: Number,
+) => {
+  use Int64.{ (-) }
+  match (zone) {
+    TimeZone.Utc | TimeZone.FixedOffset(_) => {
+      match (TimeZone.offsetMinutesFixed(zone)) {
+        Err(err) => Err(err),
+        Ok(off) => {
+          if (off != offsetMinutes) {
+            Err(DateTimeError.Ambiguous("Offset does not match time zone"))
+          } else {
+            Ok(instantOf(local - minuteNanos(off)))
+          }
+        },
+      }
+    },
+    TimeZone.Iana(_) => {
+      let hits = List.filter(nanos => {
+        match (TimeZone.offsetAt(zone, instantOf(nanos))) {
+          Ok(off) => off == offsetMinutes,
+          Err(_) => false,
+        }
+      }, instantsFor(zone, local))
+      match (hits) {
+        [] => Err(DateTimeError.Ambiguous("Offset does not match time zone")),
+        [head, ..._] => Ok(instantOf(head)),
+      }
+    },
+  }
+}
+
+let unzoned = (date: Date.Date, time: Time.Time) => {
+  { date, time, zone: None, instant: None }: DateTime
+}
+
+/**
+ * The local wall time of an instant in a zone. `UnsupportedZone` when the
+ * zone's transition table does not cover the instant.
+ * 
+ * @param instant: The instant to resolve
+ * @param zone: The zone to resolve the instant in
+ * @returns `Ok(dateTime)` on success or `Err(err)` on error
+ */
+provide let fromInstant = (instant: Instant.Instant, zone: TimeZone.TimeZone) => {
+  match (TimeZone.offsetSecondsAt(zone, instant)) {
+    Err(err) => Err(err),
+    Ok(off) => {
+      let localNanos = Instant.checkedAdd(instant.epochNanos, offsetNanos(off))
+      let (epochDays, nanoOfDay) = Time.floorDivRem(
+        localNanos,
+        Time.nanosPerDay
+      )
+      let date = Date.fromEpochDayUnchecked(Int64.toNumber(epochDays))
+      let time = Time.fromNanoOfDayUnchecked(nanoOfDay)
+      Ok({ date, time, zone: Some(zone), instant: Some(instant) }: DateTime)
+    },
+  }
+}
+
+/**
+ * Build a date-time from a date, a time, and an optional zone. With no zone
+ * the value is unzoned, has no instant, and `disambiguation` is ignored. With
+ * a zone the wall time is resolved to one instant by `disambiguation`.
+ * 
+ * @param date: The date to build the date-time from
+ * @param time: The time to build the date-time from
+ * @param zone: The optional zone to build the date-time in
+ * @param disambiguation: The disambiguation to use when resolving the zone
+ * @returns `Ok(dateTime)` on success or `Err(err)` on error
+ */
+provide let make = (
+  date: Date.Date,
+  time: Time.Time,
+  zone=None: Option<TimeZone.TimeZone>,
+  disambiguation=Compatible: Disambiguation,
+) => {
+  match (zone) {
+    None => Ok(unzoned(date, time)),
+    Some(z) => {
+      match (Instant.localNanos(date, time)) {
+        Err(err) => Err(err),
+        Ok(local) => {
+          match (resolveLocal(z, local, disambiguation)) {
+            Err(err) => Err(err),
+            Ok(instant) => fromInstant(instant, z),
+          }
+        },
+      }
+    },
+  }
+}
+
+/**
+ * `make` from raw fields. `overflow` applies to the date and time fields
+ * `disambiguation` to the zone.
+ * 
+ * @param year: The year to build the date-time from
+ * @param month: The month to build the date-time from
+ * @param day: The day to build the date-time from
+ * @param hour: The hour to build the date-time from
+ * @param minute: The minute to build the date-time from
+ * @param second: The second to build the date-time from
+ * @param nanosecond: The nanosecond to build the date-time from
+ * @param zone: The optional zone to build the date-time in
+ * @param overflow: The overflow to use when building the date
+ * @param disambiguation: The disambiguation to use when resolving the zone
+ * @returns `Ok(dateTime)` on success or `Err(err)` on error
+ */
+provide let of = (
+  year: Number,
+  month: Number,
+  day: Number,
+  hour: Number,
+  minute: Number,
+  second=0: Number,
+  nanosecond=0: Number,
+  zone=None: Option<TimeZone.TimeZone>,
+  overflow=Date.Reject: Overflow,
+  disambiguation=Compatible: Disambiguation,
+) => {
+  match (Date.make(year, month, day, overflow=overflow)) {
+    Err(err) => Err(err),
+    Ok(date) => {
+      match (
+        Time.make(
+          hour,
+          minute,
+          second=second,
+          nanosecond=nanosecond,
+          overflow=overflow
+        )
+      ) {
+        Err(err) => Err(err),
+        Ok(time) => make(date, time, zone=zone, disambiguation=disambiguation),
+      }
+    },
+  }
+}
+
+/**
+ * The current date and time in a zone, read from the WASI realtime clock.
+ * 
+ * @param zone: The zone to get the current date and time in
+ * @returns `Ok(dateTime)` on success or `Err(err)` on error
+ */
+provide let now = (zone: TimeZone.TimeZone) => {
+  match (System.nowInstant()) {
+    Err(err) => Err(err),
+    Ok(instant) => fromInstant(instant, zone),
+  }
+}
+
+/**
+ * Get the date of a date-time.
+ * 
+ * @param dt: The date-time to get the date of
+ * @returns The date
+ */
+provide let toDate = (dt: DateTime) => dt.date
+
+/**
+ * Get the time of a date-time.
+ * 
+ * @param dt: The date-time to get the time of
+ * @returns The time
+ */
+provide let toTime = (dt: DateTime) => dt.time
+
+/**
+ * The instant of a zoned value.
+ * 
+ * @param dt: The date-time to get the instant of
+ * @returns `Ok(instant)` on success or `Err(err)` on error
+ */
+provide let toInstant = (dt: DateTime) => {
+  match (dt.instant) {
+    Some(instant) => Ok(instant),
+    None =>
+      Err(DateTimeError.ZoneRequired("Date-time has no zone, so no instant")),
+  }
+}
+
+/**
+ * Minutes east of UTC at the value's instant.
+ * 
+ * @param dt: The date-time to get the offset minutes of
+ * @returns A Option<Number> of the offset minutes or `None` when there is no zone
+ */
+provide let offsetMinutes = (dt: DateTime) => {
+  match ((dt.zone, dt.instant)) {
+    (Some(zone), Some(instant)) => {
+      match (TimeZone.offsetAt(zone, instant)) {
+        Ok(off) => Some(off),
+        Err(_) => None,
+      }
+    },
+    _ => None,
+  }
+}
+
+/**
+ * Display label from the tz data (`EST`, `EDT`).
+ * 
+ * @param dt: The date-time to get the abbreviation of
+ * @returns A Option<String> of the abbreviation or `None` when there is no zone
+ */
+provide let abbreviation = (dt: DateTime) => {
+  match ((dt.zone, dt.instant)) {
+    (Some(zone), Some(instant)) => {
+      match (TimeZone.transitionAt(zone, instant)) {
+        Ok(tr) => Some(tr.abbrev),
+        Err(_) => None,
+      }
+    },
+    _ => None,
+  }
+}
+
+/**
+ * Keep the instant and show it in another zone.
+ * 
+ * @param dt: The date-time to keep the instant of
+ * @param zone: The zone to show the instant in
+ * @returns `Ok(dateTime)` on success or `Err(err)` on error
+ * has no zone.
+ */
+provide let withZoneSameInstant = (dt: DateTime, zone: TimeZone.TimeZone) => {
+  match (dt.instant) {
+    None =>
+      Err(DateTimeError.ZoneRequired("Date-time has no zone, so no instant")),
+    Some(instant) => fromInstant(instant, zone),
+  }
+}
+
+/**
+ * Keep the local fields and read them in a new zone, regardles of if the value
+ * already had a zone.
+ * 
+ * @param dt: The date-time to keep the local fields of
+ * @param zone: The zone to read the local fields in
+ * @param disambiguation: The disambiguation to use when resolving the zone
+ * @returns `Ok(dateTime)` on success or `Err(err)` on error
+ */
+provide let withZone = (
+  dt: DateTime,
+  zone: TimeZone.TimeZone,
+  disambiguation=Compatible: Disambiguation,
+) => make(dt.date, dt.time, zone=Some(zone), disambiguation=disambiguation)
+
+/**
+ * Drop the zone and the instant, keeping the local fields.
+ * 
+ * @param dt: The date-time to drop the zone and the instant of
+ * @returns The unzoned date-time
+ */
+provide let withoutZone = (dt: DateTime) => unzoned(dt.date, dt.time)
+
+/**
+ * Add a duration to a wall time.
+ * 
+ * @param date: The date to add the duration to
+ * @param time: The time to add the duration to
+ * @param duration: The duration to add
+ * @param overflow: The overflow to use when adding the duration
+ * @returns `Ok(date, time)` on success or `Err(err)` on error
+ */
+let addToWall = (
+  date: Date.Date,
+  time: Time.Time,
+  duration: Duration,
+  overflow: Overflow,
+) => {
+  use Date.{ (+) as addDate }
+  use Int64.{ (+) as addInt64 }
+  let moved = addDate(date, duration.period, overflow=overflow)
+  match (
+    Duration.fromParts(
+      { years: 0, months: 0, weeks: 0, days: 0 },
+      duration.span
+    )
+  ) {
+    Err(err) => Err(err),
+    Ok(timeOnly) => match (Duration.toTimeNanos(timeOnly)) {
+      Err(err) => Err(err),
+      Ok(delta) => {
+        let total = addInt64(Time.toNanoOfDay(time), delta)
+        let (dayDelta, nanoOfDay) = Time.floorDivRem(total, Time.nanosPerDay)
+        match (
+          Date.fromEpochDay(Date.toEpochDay(moved) + Int64.toNumber(dayDelta))
+        ) {
+          Err(DateTimeError.OutOfRange(msg)) =>
+            throw DateTimeError.Arithmetic(msg),
+          Err(DateTimeError.InvalidDate(msg)) =>
+            throw DateTimeError.Arithmetic(msg),
+          Err(_) => throw DateTimeError.Arithmetic("Date arithmetic failed"),
+          Ok(date2) => Ok((date2, Time.fromNanoOfDayUnchecked(nanoOfDay))),
+        }
+      },
+    },
+  }
+}
+
+// Shift a POSIX result by the leap seconds the trip passes.
+let applyLeaps = (start: Instant.Instant, raw: Instant.Instant) => {
+  let extra = LeapSeconds.deltaBetween(start, raw)
+  if (extra == 0) {
+    raw
+  } else {
+    {
+      epochNanos: Instant.checkedAdd(
+        raw.epochNanos,
+        Int64.(*)(Int64.fromNumber(extra), 1_000_000_000L)
+      ),
+    }: Instant.Instant
+  }
+}
+
+/**
+ * Add a duration.
+ * A zoned value with a time-only duration. Leap seconds are applied to the instant.
+ * 
+ * @param dt: The date-time to add the duration to
+ * @param duration: The duration to add to the date-time
+ * @returns `Ok(dateTime)` on success or `Err(err)` on error
+ */
+provide let addDuration = (dt: DateTime, duration: Duration) => {
+  use Instant.{ (+) }
+  match ((dt.zone, dt.instant)) {
+    (Some(zone), Some(instant)) => {
+      if (Duration.isTimeOnly(duration)) {
+        fromInstant(applyLeaps(instant, instant + duration), zone)
+      } else {
+        match (addToWall(dt.date, dt.time, duration, Date.Constrain)) {
+          Err(err) => Err(err),
+          Ok((date, time)) =>
+            make(date, time, zone=Some(zone), disambiguation=Compatible),
+        }
+      }
+    },
+    _ => {
+      match (addToWall(dt.date, dt.time, duration, Date.Constrain)) {
+        Err(err) => Err(err),
+        Ok((date, time)) => Ok(unzoned(date, time)),
+      }
+    },
+  }
+}
+
+/**
+ * Add a calendar period
+ * 
+ * @param dt: The date-time to add the period to
+ * @param period: The period to add to the date-time
+ * @param overflow: The overflow to use when adding the period
+ * @param disambiguation: The disambiguation to use when resolving the zone
+ * @returns `Ok(dateTime)` on success or `Err(err)` on error
+ */
+provide let addPeriod = (
+  dt: DateTime,
+  period: Period,
+  overflow=Date.Constrain: Overflow,
+  disambiguation=Compatible: Disambiguation,
+) => {
+  use Date.{ (+) as add }
+  let date = add(dt.date, period, overflow=overflow)
+  make(date, dt.time, zone=dt.zone, disambiguation=disambiguation)
+}
+
+/**
+ * Local midnight on the value's date. A zoned midnight is resolved with
+ * `disambiguation`.
+ * 
+ * @param dt: The date-time to get the start of the day of
+ * @param disambiguation: The disambiguation to use when resolving the zone
+ * @returns `Ok(dateTime)` on success or `Err(err)` on error
+ */
+provide let startOfDay = (
+  dt: DateTime,
+  disambiguation=Compatible: Disambiguation,
+) => {
+  match (Time.make(0, 0)) {
+    Err(err) => Err(err),
+    Ok(midnight) =>
+      make(dt.date, midnight, zone=dt.zone, disambiguation=disambiguation),
+  }
+}
+
+/**
+ * A comparison of two date-times. Two unzoned values order by date then time. Two zoned values
+ * order by instant, then by zone. An unzoned value orders before any zoned value.
+ * 
+ * @param a: The first date-time to compare
+ * @param b: The second date-time to compare
+ * @returns `-1` if `a` is before `b`, `0` if `a` is equal to `b`, and `1` if `a` is after `b`.
+ */
+provide let compare = (a: DateTime, b: DateTime) => {
+  match ((a.instant, b.instant)) {
+    (None, None) => {
+      let c = Date.compare(a.date, b.date)
+      if (c != 0) c else Time.compare(a.time, b.time)
+    },
+    (None, Some(_)) => -1,
+    (Some(_), None) => 1,
+    (Some(x), Some(y)) => {
+      let c = Instant.compare(x, y)
+      if (c != 0) {
+        c
+      } else {
+        match ((a.zone, b.zone)) {
+          (Some(za), Some(zb)) => TimeZone.compare(za, zb),
+          _ => 0,
+        }
+      }
+    },
+  }
+}
+
+// ---- Strings ----
+
+/**
+ * ISO string
+ * 
+ * @param dt: The date-time to convert to a string
+ * @returns The ISO string
+ */
+provide let toString = (dt: DateTime) => {
+  let local = Date.toString(dt.date) ++ "T" ++ Time.toString(dt.time)
+  match (dt.zone) {
+    None => local,
+    Some(TimeZone.Utc) => local ++ "Z",
+    Some(TimeZone.FixedOffset(m)) => local ++ Iso.numericOffsetString(m),
+    Some(zone) => {
+      let off = match (offsetMinutes(dt)) {
+        Some(m) => Iso.numericOffsetString(m),
+        None => "",
+      }
+      local ++ off ++ "[" ++ TimeZone.toString(zone) ++ "]"
+    },
+  }
+}
+
+/**
+ * Pattern formatting for display date-times.
+ *
+ * This is the pattern language for formatting dates and times.
+ * language:
+ * - For year: `YYYY` will print out the full year, `YY` will print out the last two digits.
+ * - For month: `MM` will print out the month number
+ * - For day: `DD` will print out the day number
+ * - For hour: `HH` will print out the hour number
+ * - For minute: `mm` will print out the minute number
+ * - For second: `ss` will print out the second number
+ * - For fractional second, it can be printed up to 9 digits after the decimal point
+ *   by using the corresponding number of `S` characters for the digits
+ * - For text in single quotes, it will be printed out literally
+ * - If you use `''` inside quotes, it will print out the single quote character
+ *
+ * NOTE: This is just a preliminary version. We should refer to other languages
+ * to see how they do parsing and at minimum add support for named month and days.
+ * NOTE: Take a look at https://www.unicode.org/reports/tr35/tr35-dates.html#Date_Field_Symbol_Table for how it should probably be done.
+ *
+ * @param dt: The date-time to format
+ * @param pattern: The pattern to format the fields into
+ * @returns `Ok(string)` on success or `Err(err)` on error
+ *
+ * @example Pattern.format({ date: { year: 2026, month: 12, day: 8 }, time: { hour: 12, minute: 0, second: 0, nanosecond: 0}}, "YYYY-MM-DD HH:mm:ss") == "2026-12-08 12:00:00"
+ * @example Pattern.format({ date: { year: 2026, month: 12, day: 8 }, time: { hour: 12, minute: 0, second: 0, nanosecond: 0}}, "YYYY-MM-DD HH:mm:ss.SSS") == "2026-12-08 12:00:00.000"
+ * @example Pattern.format({ date: { year: 2026, month: 12, day: 8 }, time: { hour: 12, minute: 0, second: 0, nanosecond: 0}}, "YYYY-MM-DD HH:mm:ss.SSSSSSSSS") == "2026-12-08 12:00:00.000000000"
+ */
+provide let format = (dt: DateTime, pattern) => {
+  let chars = String.explode(pattern)
+  let len = Array.length(chars)
+  let mut i = 0
+  let mut out = ""
+  while (i < len) {
+    if (chars[i] == '\'') {
+      i += 1
+      let mut closed = false
+      while (i < len && !closed) {
+        if (chars[i] == '\'') {
+          if (i + 1 < len && chars[i + 1] == '\'') {
+            out = out ++ "'"
+            i += 2
+          } else {
+            closed = true
+            i += 1
+          }
+        } else {
+          out = out ++ Char.toString(chars[i])
+          i += 1
+        }
+      }
+      if (!closed) {
+        return Err(DateTimeError.Parse("Unclosed quote in format pattern"))
+      }
+    } else if (
+      i + 3 < len
+      && chars[i] == 'Y'
+      && chars[i + 1] == 'Y'
+      && chars[i + 2] == 'Y'
+      && chars[i + 3] == 'Y'
+    ) {
+      out = out ++ Iso.pad4(dt.date.year)
+      i += 4
+    } else if (i + 1 < len && chars[i] == 'Y' && chars[i + 1] == 'Y') {
+      out = out ++ Iso.padUnsigned(Number.abs(dt.date.year) % 100, 2)
+      i += 2
+    } else if (i + 1 < len && chars[i] == 'M' && chars[i + 1] == 'M') {
+      out = out ++ Iso.pad2(dt.date.month)
+      i += 2
+    } else if (i + 1 < len && chars[i] == 'D' && chars[i + 1] == 'D') {
+      out = out ++ Iso.pad2(dt.date.day)
+      i += 2
+    } else if (i + 1 < len && chars[i] == 'H' && chars[i + 1] == 'H') {
+      out = out ++ Iso.pad2(dt.time.hour)
+      i += 2
+    } else if (i + 1 < len && chars[i] == 'm' && chars[i + 1] == 'm') {
+      out = out ++ Iso.pad2(dt.time.minute)
+      i += 2
+    } else if (i + 1 < len && chars[i] == 's' && chars[i + 1] == 's') {
+      out = out ++ Iso.pad2(dt.time.second)
+      i += 2
+    } else if (chars[i] == 'S') {
+      let mut digits = 0
+      while (i < len && chars[i] == 'S') {
+        digits += 1
+        i += 1
+      }
+      if (digits > 9) {
+        return Err(DateTimeError.Parse("Fractional seconds exceed nine digits"))
+      }
+      out = out ++ Iso.fractionDigits(dt.time.nanosecond, digits)
+    } else {
+      out = out ++ Char.toString(chars[i])
+      i += 1
+    }
+  }
+  return Ok(out)
+}
+
+let zoneFromAnn = (ann: Iso.ZoneAnn) => {
+  match (ann) {
+    Iso.FixedZone(minutes) => TimeZone.fixed(minutes),
+    Iso.NamedZone(name) => TimeZone.iana(name),
+    Iso.NoZone => Err(DateTimeError.Parse("Expected time zone")),
+  }
+}
+
+let zoneFromOffset = (off: Iso.ParsedOffset) => {
+  if (off.subminute) {
+    Err(DateTimeError.Parse("Offset must be minute precision"))
+  } else if (off.isZ) {
+    Ok(TimeZone.Utc)
+  } else {
+    TimeZone.fixed(off.minutes)
+  }
+}
+
+// A wall time with a stated offset, in a named zone. `Z` means "this UTC
+// instant, shown in the zone".
+let atOffset = (
+  date: Date.Date,
+  time: Time.Time,
+  zone: TimeZone.TimeZone,
+  off: Iso.ParsedOffset,
+) => {
+  if (off.subminute) {
+    Err(DateTimeError.Parse("Offset must be minute precision"))
+  } else if (off.isZ) {
+    match (Instant.localNanos(date, time)) {
+      Err(err) => Err(err),
+      Ok(local) => fromInstant(instantOf(local), zone),
+    }
+  } else {
+    match (Instant.localNanos(date, time)) {
+      Err(err) => Err(err),
+      Ok(local) => {
+        match (resolveAtOffset(zone, local, off.minutes)) {
+          Err(err) => Err(err),
+          Ok(instant) => fromInstant(instant, zone),
+        }
+      },
+    }
+  }
+}
+
+// The offset and zone annotation after the time, if any.
+let parseZone = (text, chars, len, k, date: Date.Date, time: Time.Time) => {
+  if (Iso.isOffsetStart(chars, len, k)) {
+    match (Iso.readOffset(text, chars, len, k)) {
+      Err(err) => Err(err),
+      Ok(off) => {
+        match (Iso.readZoneAnnotation(text, chars, len, off.at)) {
+          Err(err) => Err(err),
+          Ok((ann, end)) => {
+            match (Iso.requireEnd(end, len)) {
+              Err(err) => Err(err),
+              Ok(_) => {
+                match (ann) {
+                  Iso.NoZone => {
+                    match (zoneFromOffset(off)) {
+                      Err(err) => Err(err),
+                      Ok(zone) => make(date, time, zone=Some(zone)),
+                    }
+                  },
+                  _ => {
+                    match (zoneFromAnn(ann)) {
+                      Err(err) => Err(err),
+                      Ok(zone) => atOffset(date, time, zone, off),
+                    }
+                  },
+                }
+              },
+            }
+          },
+        }
+      },
+    }
+  } else {
+    match (Iso.readZoneAnnotation(text, chars, len, k)) {
+      Err(err) => Err(err),
+      Ok((ann, end)) => {
+        match (Iso.requireEnd(end, len)) {
+          Err(err) => Err(err),
+          Ok(_) => {
+            match (ann) {
+              Iso.NoZone => Ok(unzoned(date, time)),
+              _ => {
+                match (zoneFromAnn(ann)) {
+                  Err(err) => Err(err),
+                  Ok(zone) => make(date, time, zone=Some(zone)),
+                }
+              },
+            }
+          },
+        }
+      },
+    }
+  }
+}
+
+/**
+ * Read a date-time, and optionally a zone from the string.
+ * 
+ * Examples:
+ * | Input | `zone` |
+ * | --- | --- |
+ * | `2024-06-15T09:30:00` | `None` |
+ * | `2024-06-15T09:30:00Z` | `Some(Utc)` |
+ * | `2024-06-15T09:30:00-04:00` | `Some(FixedOffset(-240))` |
+ * | `2024-06-15T09:30:00-04:00[America/Toronto]` | that IANA zone |
+ * | `2024-06-15T13:30:00Z[America/Toronto]` | that zone, projected from UTC |
+ * 
+ * @param text: The string to parse
+ * @returns `Ok(dateTime)` on success or `Err(err)` on error
+ */
+provide let parse = (text: String) => {
+  let chars = String.explode(text)
+  let len = Array.length(chars)
+  match (
+    Iso.readDateTime(
+      text,
+      chars,
+      len,
+      "Expected local datetime with T separator"
+    )
+  ) {
+    Err(err) => Err(err),
+    Ok((year, month, day, hour, minute, second, nanosecond, k)) => {
+      match (Date.make(year, month, day)) {
+        Err(_) => Err(DateTimeError.Parse("Date is out of range")),
+        Ok(date) => {
+          match (
+            Time.make(
+              hour,
+              minute,
+              second=second,
+              nanosecond=nanosecond,
+              overflow=Date.Constrain
+            )
+          ) {
+            Err(err) => Err(err),
+            Ok(time) => parseZone(text, chars, len, k, date, time),
+          }
+        },
+      }
+    },
+  }
+}
+
+provide let (==) = (a: DateTime, b: DateTime) => {
+  Date.compare(a.date, b.date) == 0
+    && Time.compare(a.time, b.time) == 0
+    && match ((a.zone, b.zone)) {
+      (None, None) => true,
+      (Some(x), Some(y)) => TimeZone.(==)(x, y),
+      _ => false,
+    }
+}
+
+provide let (<) = (a: DateTime, b: DateTime) => compare(a, b) < 0
+
+provide let (<=) = (a: DateTime, b: DateTime) => compare(a, b) <= 0
+
+provide let (>) = (a: DateTime, b: DateTime) => compare(a, b) > 0
+
+provide let (>=) = (a: DateTime, b: DateTime) => compare(a, b) >= 0

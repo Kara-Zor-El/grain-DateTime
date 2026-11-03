@@ -1,0 +1,176 @@
+/**
+ * Read libs/tzdata/leap-seconds.list and write libs/generated/LeapTable.gr.
+ *
+ * `leap-seconds.list` is the IERS/NIST file the tz project ships at each
+ * release tag. A data row is `<NTP seconds> <TAI-UTC> # <date>`. The NTP
+ * seconds are the instant the new TAI-UTC value takes effect, which is
+ * 00:00:00 UTC on the day after the leap second. The first row (10 seconds at
+ * 1 January 1972) is the starting offset, not an event. Each later row
+ * becomes `(year, month, day, delta)` where the date is the UTC day that ends
+ * in the leap second and `delta` is the change in TAI-UTC: `+1` for an
+ * inserted `23:59:60`, `-1` for a skipped `23:59:59`.
+ */
+module LeapCodegen
+
+from "@std/array" include Array
+from "@std/fs" include Fs
+from "@std/list" include List
+from "@std/number" include Number
+from "@std/path" include Path
+from "@std/string" include String
+from "@std/wasi/process" include Process
+from "../libs/Date.gr" include Date
+
+// Seconds between the NTP epoch (1900-01-01) and the Unix epoch (1970-01-01).
+let ntpToUnix = 2_208_988_800
+
+// 1972-01-01T00:00:00Z as NTP seconds, and the TAI-UTC value there.
+let startNtp = 2_272_060_800
+let startTaiMinusUtc = 10
+
+let secondsPerDay = 86_400
+
+record Row {
+  ntp: Number,
+  taiMinusUtc: Number,
+}
+
+// Rows are the lines that do not start with `#`. A comment after the numbers
+// is ignored.
+let parseRows = (text: String) => {
+  let lines = String.split("\n", text)
+  let mut rows = []
+  Array.forEach(line => {
+    let trimmed = String.replaceAll("\t", " ", line)
+    if (String.length(trimmed) > 0 && !String.startsWith("#", trimmed)) {
+      let tokens = List.filter(
+        t => String.length(t) > 0,
+        Array.toList(String.split(" ", trimmed))
+      )
+      match (tokens) {
+        [ntp, tai, ..._] => {
+          match ((Number.parseInt(ntp, 10), Number.parseInt(tai, 10))) {
+            (Ok(n), Ok(t)) => rows = [{ ntp: n, taiMinusUtc: t }: Row, ...rows],
+            _ => fail "unreadable leap-seconds row: " ++ line,
+          }
+        },
+        _ => fail "unreadable leap-seconds row: " ++ line,
+      }
+    }
+  }, lines)
+  List.reverse(rows)
+}
+
+record Leap {
+  year: Number,
+  month: Number,
+  day: Number,
+  delta: Number,
+}
+
+// Turn rows into leap events, checking each against the one before.
+// TODO: While this logic is correct, is it really worth it? We are getting the official list anyways and if somebody chose to
+// supply bad data, maybe we shouldn't enforce rules on them.
+let toLeaps = (rows: List<Row>) => {
+  match (rows) {
+    [] => fail "leap-seconds.list has no data rows",
+    [first, ...rest] => {
+      if (first.ntp != startNtp || first.taiMinusUtc != startTaiMinusUtc) {
+        fail "first row must be 10 seconds at 1972-01-01"
+      }
+      let mut prevNtp = first.ntp
+      let mut prevTai = first.taiMinusUtc
+      let mut leaps = []
+      List.forEach((row: Row) => {
+        if (row.ntp <= prevNtp) fail "leap-seconds rows are out of order"
+        let unix = row.ntp - ntpToUnix
+        if (unix % secondsPerDay != 0) {
+          fail "leap second takes effect off midnight: " ++ toString(row.ntp)
+        }
+        let delta = row.taiMinusUtc - prevTai
+        if (delta != 1 && delta != -1) {
+          fail "TAI-UTC changed by "
+            ++ toString(delta)
+            ++ " at "
+            ++ toString(row.ntp)
+        }
+        // The leap second ends the day before the new value takes effect.
+        match (Date.fromEpochDay(Number.floor(unix / secondsPerDay) - 1)) {
+          Err(_) => fail "leap date out of range",
+          Ok(date) =>
+            leaps = [
+              { year: date.year, month: date.month, day: date.day, delta }: Leap,
+              ...leaps
+            ],
+        }
+        prevNtp = row.ntp
+        prevTai = row.taiMinusUtc
+      }, rest)
+      List.reverse(leaps)
+    },
+  }
+}
+
+let renderLeap = (leap: Leap) => {
+  "  ("
+    ++ toString(leap.year)
+    ++ ", "
+    ++ toString(leap.month)
+    ++ ", "
+    ++ toString(leap.day)
+    ++ ", "
+    ++ toString(leap.delta)
+    ++ "),\n"
+}
+
+let render = (version: String, leaps: List<Leap>) => {
+  "/**\n"
+    ++ " * GENERATED FILE - do not edit by hand.\n"
+    ++ " * Produced by scripts/LeapCodegen.gr from\n"
+    ++ " * libs/tzdata/leap-seconds.list, tz release "
+    ++ version
+    ++ ".\n"
+    ++ " */\n"
+    ++ "module LeapTable\n\n"
+    ++ "/**\n"
+    ++ " * The initial TAI-UTC offset.\n"
+    ++ " */\n"
+    ++ "provide let initialTaiMinusUtc = "
+    ++ toString(startTaiMinusUtc)
+    ++ "\n\n"
+    ++ "/**\n"
+    ++ " * The list of leap seconds.\n"
+    ++ " * Format: `(year, month, day, delta)`\n"
+    ++ " * The date is the UTC day that ends in the leap seconds\n"
+    ++ " * `delta` is `+1` when that day ends in `23:59:60` and `-1` when `23:59:59` is skipped (though a negative leap second has never happened)\n"
+    ++ " * TODO: Remove the delta section if by May 20th, 2027 (ending of leap second) there is no negative leap second added\n"
+    ++ " */\n"
+    ++ "provide let rows: List<(Number, Number, Number, Number)> = [\n"
+    ++ List.join("", List.map(renderLeap, leaps))
+    ++ "]\n"
+}
+
+let readFile = (path: String) => {
+  match (Fs.Utf8.readFile(Path.fromString(path))) {
+    Ok(text) => text,
+    Err(err) => fail "cannot read " ++ path ++ ": " ++ toString(err),
+  }
+}
+
+// Expected: <wasm> [tzDir] [outPath]
+match (Process.argv()) {
+  Err(err) => fail "argv error: " ++ toString(err),
+  Ok(args) => {
+    let mut tzDir = "libs/tzdata"
+    let mut outPath = "libs/generated/LeapTable.gr"
+    if (Array.length(args) >= 2) tzDir = args[1]
+    if (Array.length(args) >= 3) outPath = args[2]
+    let version = String.replaceAll("\n", "", readFile(tzDir ++ "/VERSION"))
+    let leaps = toLeaps(parseRows(readFile(tzDir ++ "/leap-seconds.list")))
+    print("leap seconds=" ++ toString(List.length(leaps)))
+    match (Fs.Utf8.writeFile(Path.fromString(outPath), render(version, leaps))) {
+      Ok(_) => print("wrote " ++ outPath),
+      Err(err) => fail "write failed: " ++ toString(err),
+    }
+  },
+}

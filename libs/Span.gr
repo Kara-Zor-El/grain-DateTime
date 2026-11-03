@@ -1,0 +1,151 @@
+/**
+ * Time-only span (hours to nanoseconds)
+ * 
+ * TODO: Once make is switched over to using exceptions, remove the match statements in the examples.
+ */
+module Span
+
+from "@std/number" include Number
+from "./DateTimeError.gr" include DateTimeError
+
+/**
+ * Time units of a span. Fields can be negative but mixed signs are invalid.
+ */
+provide record Span {
+  hours: Number,
+  minutes: Number,
+  seconds: Number,
+  milliseconds: Number,
+  microseconds: Number,
+  nanoseconds: Number,
+}
+
+/**
+ * Creates a span.
+ * 
+ * @param hours: The number of hours
+ * @param minutes: The number of minutes
+ * @param seconds: The number of seconds
+ * @param milliseconds: The number of milliseconds
+ * @param microseconds: The number of microseconds
+ * @param nanoseconds: The number of nanoseconds
+ * @returns: The span or an error if the fields are not integers or if the span is mixed-sign
+ * 
+ * @example
+ * let s = Span.make(1, 2, 3, 4, 5, 6)
+ * match (s) {
+ *   Ok(s) => print(s),
+ *   Err(err) => print(err),
+ * }
+ */
+provide let make = (
+  hours=0,
+  minutes=0,
+  seconds=0,
+  milliseconds=0,
+  microseconds=0,
+  nanoseconds=0,
+) => {
+  if (
+    !Number.isInteger(hours)
+    || !Number.isInteger(minutes)
+    || !Number.isInteger(seconds)
+    || !Number.isInteger(milliseconds)
+    || !Number.isInteger(microseconds)
+    || !Number.isInteger(nanoseconds)
+  ) {
+    return Err(DateTimeError.InvalidSpan("Span fields must be integers"))
+  }
+  let hasPositive = hours > 0
+    || minutes > 0
+    || seconds > 0
+    || milliseconds > 0
+    || microseconds > 0
+    || nanoseconds > 0
+  let hasNegative = hours < 0
+    || minutes < 0
+    || seconds < 0
+    || milliseconds < 0
+    || microseconds < 0
+    || nanoseconds < 0
+
+  if (hasPositive && hasNegative) {
+    return Err(DateTimeError.InvalidSpan("Mixed-sign span fields"))
+  }
+
+  return Ok(
+    { hours, minutes, seconds, milliseconds, microseconds, nanoseconds },
+  )
+}
+
+/**
+ * The zero span.
+ */
+provide let zero = {
+  hours: 0,
+  minutes: 0,
+  seconds: 0,
+  milliseconds: 0,
+  microseconds: 0,
+  nanoseconds: 0,
+}
+
+/**
+ * Checks if a span is zero.
+ * @param s: The span to check
+ * @returns: `true` if the span is zero, `false` otherwise
+ */
+provide let isZero = (s: Span) => {
+  s.hours == 0
+    && s.minutes == 0
+    && s.seconds == 0
+    && s.milliseconds == 0
+    && s.microseconds == 0
+    && s.nanoseconds == 0
+}
+
+/**
+ * Negates a span.
+ * @param s: The span to negate
+ * @returns: The negated span
+ * 
+ * @example
+ * let s = Span.make(1, 2, 3, 4, 5, 6)
+ * match (s) {
+ *   Ok(s) => Span.negate(s),
+ *   Err(err) => print(err),
+ * }
+ */
+provide let negate = (s: Span) => {
+  {
+    hours: 0 - s.hours,
+    minutes: 0 - s.minutes,
+    seconds: 0 - s.seconds,
+    milliseconds: 0 - s.milliseconds,
+    microseconds: 0 - s.microseconds,
+    nanoseconds: 0 - s.nanoseconds,
+  }
+}
+
+/**
+ * Takes the absolute value of a span.
+ * @param s: The span to take the absolute value of
+ * @returns: The absolute value of the span
+ * 
+ * @example
+ * let s = Span.make(1, 2, 3, 4, 5, 6)
+ * match (s) {
+ *   Ok(s) => Span.abs(s),
+ *   Err(err) => print(err),
+ * }
+ */
+provide let abs = (s: Span) => {
+  {
+    hours: Number.abs(s.hours),
+    minutes: Number.abs(s.minutes),
+    seconds: Number.abs(s.seconds),
+    milliseconds: Number.abs(s.milliseconds),
+    microseconds: Number.abs(s.microseconds),
+    nanoseconds: Number.abs(s.nanoseconds),
+  }
+}

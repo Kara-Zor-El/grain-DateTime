@@ -1,0 +1,1981 @@
+/**
+ * TimeZone: UTC, a fixed offset, or an IANA zone.
+ *
+ * IANA zones are a nested enum generated from the canonical zone names in the
+ * pinned tz database, and a parallel tree of values, so a known zone is a path
+ * (`TimeZone.America.toronto`) and a zone read from a string is
+ * `TimeZone.iana("America/Toronto")`, which returns the same value.
+ *
+ * Grain binds constructors to the module that defines their enum, so the
+ * enum, the value tree, and the functions below have to share this file. The
+ * generated section sits between the two markers. `task codegen` rewrites it
+ * from libs/tzdata; do not edit it by hand.
+ */
+module TimeZone
+
+from "@std/int64" include Int64
+from "@std/list" include List
+from "@std/number" include Number
+from "@std/string" include String
+from "@std/array" include Array
+from "./DateTimeError.gr" include DateTimeError
+from "./TzDatabase.gr" include TzDatabase
+use TzDatabase.{ type ZoneTransition, type ZoneInfo }
+from "./TzRules.gr" include TzRules
+use TzRules.{ type Rule }
+from "./Instant.gr" include Instant
+use Instant.{ type Instant }
+from "./Time.gr" include Time
+from "./Iso.gr" include Iso
+
+// TODO: Maybe generate this in its own file and provide it
+// BEGIN GENERATED: iana (scripts/TzCodegen.gr via `task codegen`; do not edit)
+provide module Iana {
+  provide module Etc {
+    provide enum City {
+      GmtPlus12,
+      GmtPlus11,
+      GmtPlus10,
+      GmtPlus9,
+      GmtPlus8,
+      GmtPlus7,
+      GmtPlus6,
+      GmtPlus5,
+      GmtPlus4,
+      GmtPlus3,
+      GmtPlus2,
+      GmtPlus1,
+      GmtMinus1,
+      GmtMinus2,
+      GmtMinus3,
+      GmtMinus4,
+      GmtMinus5,
+      GmtMinus6,
+      GmtMinus7,
+      GmtMinus8,
+      GmtMinus9,
+      GmtMinus10,
+      GmtMinus11,
+      GmtMinus12,
+      GmtMinus13,
+      GmtMinus14,
+      GMT,
+      UTC,
+    }
+  }
+  provide module America {
+    provide module Argentina {
+      provide enum City {
+        Ushuaia,
+        RioGallegos,
+        SanLuis,
+        Mendoza,
+        Catamarca,
+        Jujuy,
+        SanJuan,
+        LaRioja,
+        Tucuman,
+        Salta,
+        Cordoba,
+        BuenosAires,
+      }
+    }
+    provide module Kentucky {
+      provide enum City {
+        Monticello,
+        Louisville,
+      }
+    }
+    provide module Indiana {
+      provide enum City {
+        Vevay,
+        Winamac,
+        Knox,
+        Petersburg,
+        TellCity,
+        Vincennes,
+        Marengo,
+        Indianapolis,
+      }
+    }
+    provide module NorthDakota {
+      provide enum City {
+        Beulah,
+        NewSalem,
+        Center,
+      }
+    }
+    provide enum City {
+      Caracas,
+      Montevideo,
+      Paramaribo,
+      Lima,
+      Asuncion,
+      Guyana,
+      Cayenne,
+      Guayaquil,
+      Bogota,
+      PuntaArenas,
+      Coyhaique,
+      Santiago,
+      RioBranco,
+      Eirunepe,
+      Manaus,
+      BoaVista,
+      PortoVelho,
+      Cuiaba,
+      CampoGrande,
+      SaoPaulo,
+      Bahia,
+      Maceio,
+      Araguaina,
+      Recife,
+      Fortaleza,
+      Santarem,
+      Belem,
+      Noronha,
+      LaPaz,
+      Argentina(Argentina.City),
+      GrandTurk,
+      Miquelon,
+      PuertoRico,
+      Panama,
+      Managua,
+      Martinique,
+      Jamaica,
+      Tegucigalpa,
+      PortAuPrince,
+      Guatemala,
+      ElSalvador,
+      SantoDomingo,
+      Havana,
+      CostaRica,
+      Belize,
+      Barbados,
+      Tijuana,
+      BahiaBanderas,
+      Mazatlan,
+      Hermosillo,
+      Chihuahua,
+      Ojinaga,
+      CiudadJuarez,
+      MexicoCity,
+      Monterrey,
+      Matamoros,
+      Merida,
+      Cancun,
+      Dawson,
+      Whitehorse,
+      Inuvik,
+      CambridgeBay,
+      RankinInlet,
+      Resolute,
+      Iqaluit,
+      FortNelson,
+      DawsonCreek,
+      Vancouver,
+      Edmonton,
+      SwiftCurrent,
+      Regina,
+      Winnipeg,
+      Toronto,
+      Moncton,
+      GlaceBay,
+      Halifax,
+      GooseBay,
+      StJohns,
+      Menominee,
+      Detroit,
+      Kentucky(Kentucky.City),
+      Indiana(Indiana.City),
+      Boise,
+      Phoenix,
+      Adak,
+      Nome,
+      Anchorage,
+      Yakutat,
+      Metlakatla,
+      Sitka,
+      Juneau,
+      LosAngeles,
+      Denver,
+      NorthDakota(NorthDakota.City),
+      Chicago,
+      NewYork,
+      Thule,
+      Nuuk,
+      Scoresbysund,
+      Danmarkshavn,
+    }
+  }
+  provide module Atlantic {
+    provide enum City {
+      SouthGeorgia,
+      Stanley,
+      Bermuda,
+      Canary,
+      Madeira,
+      Azores,
+      Faroe,
+      CapeVerde,
+    }
+  }
+  provide module Pacific {
+    provide enum City {
+      Galapagos,
+      Easter,
+      Honolulu,
+      Efate,
+      Tongatapu,
+      Fakaofo,
+      Guadalcanal,
+      Apia,
+      PagoPago,
+      Pitcairn,
+      Bougainville,
+      PortMoresby,
+      Palau,
+      Norfolk,
+      Niue,
+      Rarotonga,
+      Chatham,
+      Auckland,
+      Noumea,
+      Nauru,
+      Kosrae,
+      Kwajalein,
+      Kiritimati,
+      Kanton,
+      Tarawa,
+      Guam,
+      Tahiti,
+      Marquesas,
+      Gambier,
+      Fiji,
+    }
+  }
+  provide module Antarctica {
+    provide enum City {
+      Palmer,
+      Macquarie,
+      Rothera,
+      Vostok,
+      Troll,
+      Mawson,
+      Davis,
+      Casey,
+    }
+  }
+  provide module Europe {
+    provide enum City {
+      Kyiv,
+      Istanbul,
+      Zurich,
+      Madrid,
+      Belgrade,
+      Ulyanovsk,
+      Samara,
+      Kirov,
+      Saratov,
+      Volgograd,
+      Astrakhan,
+      Simferopol,
+      Moscow,
+      Kaliningrad,
+      Bucharest,
+      Lisbon,
+      Warsaw,
+      Chisinau,
+      Malta,
+      Vilnius,
+      Riga,
+      Rome,
+      Budapest,
+      Athens,
+      Gibraltar,
+      Berlin,
+      Paris,
+      Helsinki,
+      Tallinn,
+      Prague,
+      Sofia,
+      Brussels,
+      Minsk,
+      Vienna,
+      Andorra,
+      Tirane,
+      Dublin,
+      London,
+    }
+  }
+  provide module Africa {
+    provide enum City {
+      Ceuta,
+      Tunis,
+      Juba,
+      Khartoum,
+      Johannesburg,
+      SaoTome,
+      Lagos,
+      Windhoek,
+      Maputo,
+      ElAaiun,
+      Casablanca,
+      Tripoli,
+      Monrovia,
+      Nairobi,
+      Bissau,
+      Cairo,
+      Abidjan,
+      Ndjamena,
+      Algiers,
+    }
+  }
+  provide module Asia {
+    provide enum City {
+      Anadyr,
+      Kamchatka,
+      UstNera,
+      Srednekolymsk,
+      Magadan,
+      Sakhalin,
+      Khandyga,
+      Vladivostok,
+      Yakutsk,
+      Chita,
+      Irkutsk,
+      Krasnoyarsk,
+      Novokuznetsk,
+      Tomsk,
+      Novosibirsk,
+      Barnaul,
+      Omsk,
+      Yekaterinburg,
+      HoChiMinh,
+      Tashkent,
+      Samarkand,
+      Dubai,
+      Ashgabat,
+      Bangkok,
+      Dushanbe,
+      Damascus,
+      Colombo,
+      Singapore,
+      Riyadh,
+      Qatar,
+      Manila,
+      Hebron,
+      Gaza,
+      Karachi,
+      Kathmandu,
+      Ulaanbaatar,
+      Hovd,
+      Kuching,
+      Beirut,
+      Pyongyang,
+      Seoul,
+      Bishkek,
+      Oral,
+      Atyrau,
+      Aqtau,
+      Aqtobe,
+      Qostanay,
+      Qyzylorda,
+      Almaty,
+      Amman,
+      Tokyo,
+      Jerusalem,
+      Baghdad,
+      Tehran,
+      Jayapura,
+      Makassar,
+      Pontianak,
+      Jakarta,
+      Kolkata,
+      Dili,
+      Tbilisi,
+      Famagusta,
+      Nicosia,
+      Macau,
+      Taipei,
+      HongKong,
+      Urumqi,
+      Shanghai,
+      Yangon,
+      Thimphu,
+      Dhaka,
+      Baku,
+      Yerevan,
+      Kabul,
+    }
+  }
+  provide module Australia {
+    provide enum City {
+      LordHowe,
+      BrokenHill,
+      Sydney,
+      Melbourne,
+      Hobart,
+      Adelaide,
+      Lindeman,
+      Brisbane,
+      Eucla,
+      Perth,
+      Darwin,
+    }
+  }
+  provide module Indian {
+    provide enum City {
+      Maldives,
+      Chagos,
+      Mauritius,
+    }
+  }
+  provide enum Iana {
+    EST5EDT,
+    CST6CDT,
+    MST7MDT,
+    PST8PDT,
+    Etc(Etc.City),
+    America(America.City),
+    Atlantic(Atlantic.City),
+    Pacific(Pacific.City),
+    Antarctica(Antarctica.City),
+    Europe(Europe.City),
+    Africa(Africa.City),
+    Asia(Asia.City),
+    Australia(Australia.City),
+    Indian(Indian.City),
+  }
+}
+
+/**
+ * A time zone: UTC, a fixed offset in minutes, or an IANA zone.
+ */
+provide enum TimeZone {
+  Utc,
+  FixedOffset(Number),
+  Iana(Iana.Iana),
+}
+
+// Canonical IANA name for a zone.
+provide let ianaToName = (zone: Iana.Iana) => match (zone) {
+  Iana.EST5EDT => "EST5EDT",
+  Iana.CST6CDT => "CST6CDT",
+  Iana.MST7MDT => "MST7MDT",
+  Iana.PST8PDT => "PST8PDT",
+  Iana.Etc(Iana.Etc.GmtPlus12) => "Etc/GMT+12",
+  Iana.Etc(Iana.Etc.GmtPlus11) => "Etc/GMT+11",
+  Iana.Etc(Iana.Etc.GmtPlus10) => "Etc/GMT+10",
+  Iana.Etc(Iana.Etc.GmtPlus9) => "Etc/GMT+9",
+  Iana.Etc(Iana.Etc.GmtPlus8) => "Etc/GMT+8",
+  Iana.Etc(Iana.Etc.GmtPlus7) => "Etc/GMT+7",
+  Iana.Etc(Iana.Etc.GmtPlus6) => "Etc/GMT+6",
+  Iana.Etc(Iana.Etc.GmtPlus5) => "Etc/GMT+5",
+  Iana.Etc(Iana.Etc.GmtPlus4) => "Etc/GMT+4",
+  Iana.Etc(Iana.Etc.GmtPlus3) => "Etc/GMT+3",
+  Iana.Etc(Iana.Etc.GmtPlus2) => "Etc/GMT+2",
+  Iana.Etc(Iana.Etc.GmtPlus1) => "Etc/GMT+1",
+  Iana.Etc(Iana.Etc.GmtMinus1) => "Etc/GMT-1",
+  Iana.Etc(Iana.Etc.GmtMinus2) => "Etc/GMT-2",
+  Iana.Etc(Iana.Etc.GmtMinus3) => "Etc/GMT-3",
+  Iana.Etc(Iana.Etc.GmtMinus4) => "Etc/GMT-4",
+  Iana.Etc(Iana.Etc.GmtMinus5) => "Etc/GMT-5",
+  Iana.Etc(Iana.Etc.GmtMinus6) => "Etc/GMT-6",
+  Iana.Etc(Iana.Etc.GmtMinus7) => "Etc/GMT-7",
+  Iana.Etc(Iana.Etc.GmtMinus8) => "Etc/GMT-8",
+  Iana.Etc(Iana.Etc.GmtMinus9) => "Etc/GMT-9",
+  Iana.Etc(Iana.Etc.GmtMinus10) => "Etc/GMT-10",
+  Iana.Etc(Iana.Etc.GmtMinus11) => "Etc/GMT-11",
+  Iana.Etc(Iana.Etc.GmtMinus12) => "Etc/GMT-12",
+  Iana.Etc(Iana.Etc.GmtMinus13) => "Etc/GMT-13",
+  Iana.Etc(Iana.Etc.GmtMinus14) => "Etc/GMT-14",
+  Iana.Etc(Iana.Etc.GMT) => "Etc/GMT",
+  Iana.Etc(Iana.Etc.UTC) => "Etc/UTC",
+  Iana.America(Iana.America.Caracas) => "America/Caracas",
+  Iana.America(Iana.America.Montevideo) => "America/Montevideo",
+  Iana.America(Iana.America.Paramaribo) => "America/Paramaribo",
+  Iana.America(Iana.America.Lima) => "America/Lima",
+  Iana.America(Iana.America.Asuncion) => "America/Asuncion",
+  Iana.America(Iana.America.Guyana) => "America/Guyana",
+  Iana.America(Iana.America.Cayenne) => "America/Cayenne",
+  Iana.America(Iana.America.Guayaquil) => "America/Guayaquil",
+  Iana.America(Iana.America.Bogota) => "America/Bogota",
+  Iana.America(Iana.America.PuntaArenas) => "America/Punta_Arenas",
+  Iana.America(Iana.America.Coyhaique) => "America/Coyhaique",
+  Iana.America(Iana.America.Santiago) => "America/Santiago",
+  Iana.America(Iana.America.RioBranco) => "America/Rio_Branco",
+  Iana.America(Iana.America.Eirunepe) => "America/Eirunepe",
+  Iana.America(Iana.America.Manaus) => "America/Manaus",
+  Iana.America(Iana.America.BoaVista) => "America/Boa_Vista",
+  Iana.America(Iana.America.PortoVelho) => "America/Porto_Velho",
+  Iana.America(Iana.America.Cuiaba) => "America/Cuiaba",
+  Iana.America(Iana.America.CampoGrande) => "America/Campo_Grande",
+  Iana.America(Iana.America.SaoPaulo) => "America/Sao_Paulo",
+  Iana.America(Iana.America.Bahia) => "America/Bahia",
+  Iana.America(Iana.America.Maceio) => "America/Maceio",
+  Iana.America(Iana.America.Araguaina) => "America/Araguaina",
+  Iana.America(Iana.America.Recife) => "America/Recife",
+  Iana.America(Iana.America.Fortaleza) => "America/Fortaleza",
+  Iana.America(Iana.America.Santarem) => "America/Santarem",
+  Iana.America(Iana.America.Belem) => "America/Belem",
+  Iana.America(Iana.America.Noronha) => "America/Noronha",
+  Iana.America(Iana.America.LaPaz) => "America/La_Paz",
+  Iana.America(Iana.America.Argentina(Iana.America.Argentina.Ushuaia)) =>
+    "America/Argentina/Ushuaia",
+  Iana.America(Iana.America.Argentina(Iana.America.Argentina.RioGallegos)) =>
+    "America/Argentina/Rio_Gallegos",
+  Iana.America(Iana.America.Argentina(Iana.America.Argentina.SanLuis)) =>
+    "America/Argentina/San_Luis",
+  Iana.America(Iana.America.Argentina(Iana.America.Argentina.Mendoza)) =>
+    "America/Argentina/Mendoza",
+  Iana.America(Iana.America.Argentina(Iana.America.Argentina.Catamarca)) =>
+    "America/Argentina/Catamarca",
+  Iana.America(Iana.America.Argentina(Iana.America.Argentina.Jujuy)) =>
+    "America/Argentina/Jujuy",
+  Iana.America(Iana.America.Argentina(Iana.America.Argentina.SanJuan)) =>
+    "America/Argentina/San_Juan",
+  Iana.America(Iana.America.Argentina(Iana.America.Argentina.LaRioja)) =>
+    "America/Argentina/La_Rioja",
+  Iana.America(Iana.America.Argentina(Iana.America.Argentina.Tucuman)) =>
+    "America/Argentina/Tucuman",
+  Iana.America(Iana.America.Argentina(Iana.America.Argentina.Salta)) =>
+    "America/Argentina/Salta",
+  Iana.America(Iana.America.Argentina(Iana.America.Argentina.Cordoba)) =>
+    "America/Argentina/Cordoba",
+  Iana.America(Iana.America.Argentina(Iana.America.Argentina.BuenosAires)) =>
+    "America/Argentina/Buenos_Aires",
+  Iana.America(Iana.America.GrandTurk) => "America/Grand_Turk",
+  Iana.America(Iana.America.Miquelon) => "America/Miquelon",
+  Iana.America(Iana.America.PuertoRico) => "America/Puerto_Rico",
+  Iana.America(Iana.America.Panama) => "America/Panama",
+  Iana.America(Iana.America.Managua) => "America/Managua",
+  Iana.America(Iana.America.Martinique) => "America/Martinique",
+  Iana.America(Iana.America.Jamaica) => "America/Jamaica",
+  Iana.America(Iana.America.Tegucigalpa) => "America/Tegucigalpa",
+  Iana.America(Iana.America.PortAuPrince) => "America/Port-au-Prince",
+  Iana.America(Iana.America.Guatemala) => "America/Guatemala",
+  Iana.America(Iana.America.ElSalvador) => "America/El_Salvador",
+  Iana.America(Iana.America.SantoDomingo) => "America/Santo_Domingo",
+  Iana.America(Iana.America.Havana) => "America/Havana",
+  Iana.America(Iana.America.CostaRica) => "America/Costa_Rica",
+  Iana.America(Iana.America.Belize) => "America/Belize",
+  Iana.America(Iana.America.Barbados) => "America/Barbados",
+  Iana.America(Iana.America.Tijuana) => "America/Tijuana",
+  Iana.America(Iana.America.BahiaBanderas) => "America/Bahia_Banderas",
+  Iana.America(Iana.America.Mazatlan) => "America/Mazatlan",
+  Iana.America(Iana.America.Hermosillo) => "America/Hermosillo",
+  Iana.America(Iana.America.Chihuahua) => "America/Chihuahua",
+  Iana.America(Iana.America.Ojinaga) => "America/Ojinaga",
+  Iana.America(Iana.America.CiudadJuarez) => "America/Ciudad_Juarez",
+  Iana.America(Iana.America.MexicoCity) => "America/Mexico_City",
+  Iana.America(Iana.America.Monterrey) => "America/Monterrey",
+  Iana.America(Iana.America.Matamoros) => "America/Matamoros",
+  Iana.America(Iana.America.Merida) => "America/Merida",
+  Iana.America(Iana.America.Cancun) => "America/Cancun",
+  Iana.America(Iana.America.Dawson) => "America/Dawson",
+  Iana.America(Iana.America.Whitehorse) => "America/Whitehorse",
+  Iana.America(Iana.America.Inuvik) => "America/Inuvik",
+  Iana.America(Iana.America.CambridgeBay) => "America/Cambridge_Bay",
+  Iana.America(Iana.America.RankinInlet) => "America/Rankin_Inlet",
+  Iana.America(Iana.America.Resolute) => "America/Resolute",
+  Iana.America(Iana.America.Iqaluit) => "America/Iqaluit",
+  Iana.America(Iana.America.FortNelson) => "America/Fort_Nelson",
+  Iana.America(Iana.America.DawsonCreek) => "America/Dawson_Creek",
+  Iana.America(Iana.America.Vancouver) => "America/Vancouver",
+  Iana.America(Iana.America.Edmonton) => "America/Edmonton",
+  Iana.America(Iana.America.SwiftCurrent) => "America/Swift_Current",
+  Iana.America(Iana.America.Regina) => "America/Regina",
+  Iana.America(Iana.America.Winnipeg) => "America/Winnipeg",
+  Iana.America(Iana.America.Toronto) => "America/Toronto",
+  Iana.America(Iana.America.Moncton) => "America/Moncton",
+  Iana.America(Iana.America.GlaceBay) => "America/Glace_Bay",
+  Iana.America(Iana.America.Halifax) => "America/Halifax",
+  Iana.America(Iana.America.GooseBay) => "America/Goose_Bay",
+  Iana.America(Iana.America.StJohns) => "America/St_Johns",
+  Iana.America(Iana.America.Menominee) => "America/Menominee",
+  Iana.America(Iana.America.Detroit) => "America/Detroit",
+  Iana.America(Iana.America.Kentucky(Iana.America.Kentucky.Monticello)) =>
+    "America/Kentucky/Monticello",
+  Iana.America(Iana.America.Kentucky(Iana.America.Kentucky.Louisville)) =>
+    "America/Kentucky/Louisville",
+  Iana.America(Iana.America.Indiana(Iana.America.Indiana.Vevay)) =>
+    "America/Indiana/Vevay",
+  Iana.America(Iana.America.Indiana(Iana.America.Indiana.Winamac)) =>
+    "America/Indiana/Winamac",
+  Iana.America(Iana.America.Indiana(Iana.America.Indiana.Knox)) =>
+    "America/Indiana/Knox",
+  Iana.America(Iana.America.Indiana(Iana.America.Indiana.Petersburg)) =>
+    "America/Indiana/Petersburg",
+  Iana.America(Iana.America.Indiana(Iana.America.Indiana.TellCity)) =>
+    "America/Indiana/Tell_City",
+  Iana.America(Iana.America.Indiana(Iana.America.Indiana.Vincennes)) =>
+    "America/Indiana/Vincennes",
+  Iana.America(Iana.America.Indiana(Iana.America.Indiana.Marengo)) =>
+    "America/Indiana/Marengo",
+  Iana.America(Iana.America.Indiana(Iana.America.Indiana.Indianapolis)) =>
+    "America/Indiana/Indianapolis",
+  Iana.America(Iana.America.Boise) => "America/Boise",
+  Iana.America(Iana.America.Phoenix) => "America/Phoenix",
+  Iana.America(Iana.America.Adak) => "America/Adak",
+  Iana.America(Iana.America.Nome) => "America/Nome",
+  Iana.America(Iana.America.Anchorage) => "America/Anchorage",
+  Iana.America(Iana.America.Yakutat) => "America/Yakutat",
+  Iana.America(Iana.America.Metlakatla) => "America/Metlakatla",
+  Iana.America(Iana.America.Sitka) => "America/Sitka",
+  Iana.America(Iana.America.Juneau) => "America/Juneau",
+  Iana.America(Iana.America.LosAngeles) => "America/Los_Angeles",
+  Iana.America(Iana.America.Denver) => "America/Denver",
+  Iana.America(Iana.America.NorthDakota(Iana.America.NorthDakota.Beulah)) =>
+    "America/North_Dakota/Beulah",
+  Iana.America(Iana.America.NorthDakota(Iana.America.NorthDakota.NewSalem)) =>
+    "America/North_Dakota/New_Salem",
+  Iana.America(Iana.America.NorthDakota(Iana.America.NorthDakota.Center)) =>
+    "America/North_Dakota/Center",
+  Iana.America(Iana.America.Chicago) => "America/Chicago",
+  Iana.America(Iana.America.NewYork) => "America/New_York",
+  Iana.America(Iana.America.Thule) => "America/Thule",
+  Iana.America(Iana.America.Nuuk) => "America/Nuuk",
+  Iana.America(Iana.America.Scoresbysund) => "America/Scoresbysund",
+  Iana.America(Iana.America.Danmarkshavn) => "America/Danmarkshavn",
+  Iana.Atlantic(Iana.Atlantic.SouthGeorgia) => "Atlantic/South_Georgia",
+  Iana.Atlantic(Iana.Atlantic.Stanley) => "Atlantic/Stanley",
+  Iana.Atlantic(Iana.Atlantic.Bermuda) => "Atlantic/Bermuda",
+  Iana.Atlantic(Iana.Atlantic.Canary) => "Atlantic/Canary",
+  Iana.Atlantic(Iana.Atlantic.Madeira) => "Atlantic/Madeira",
+  Iana.Atlantic(Iana.Atlantic.Azores) => "Atlantic/Azores",
+  Iana.Atlantic(Iana.Atlantic.Faroe) => "Atlantic/Faroe",
+  Iana.Atlantic(Iana.Atlantic.CapeVerde) => "Atlantic/Cape_Verde",
+  Iana.Pacific(Iana.Pacific.Galapagos) => "Pacific/Galapagos",
+  Iana.Pacific(Iana.Pacific.Easter) => "Pacific/Easter",
+  Iana.Pacific(Iana.Pacific.Honolulu) => "Pacific/Honolulu",
+  Iana.Pacific(Iana.Pacific.Efate) => "Pacific/Efate",
+  Iana.Pacific(Iana.Pacific.Tongatapu) => "Pacific/Tongatapu",
+  Iana.Pacific(Iana.Pacific.Fakaofo) => "Pacific/Fakaofo",
+  Iana.Pacific(Iana.Pacific.Guadalcanal) => "Pacific/Guadalcanal",
+  Iana.Pacific(Iana.Pacific.Apia) => "Pacific/Apia",
+  Iana.Pacific(Iana.Pacific.PagoPago) => "Pacific/Pago_Pago",
+  Iana.Pacific(Iana.Pacific.Pitcairn) => "Pacific/Pitcairn",
+  Iana.Pacific(Iana.Pacific.Bougainville) => "Pacific/Bougainville",
+  Iana.Pacific(Iana.Pacific.PortMoresby) => "Pacific/Port_Moresby",
+  Iana.Pacific(Iana.Pacific.Palau) => "Pacific/Palau",
+  Iana.Pacific(Iana.Pacific.Norfolk) => "Pacific/Norfolk",
+  Iana.Pacific(Iana.Pacific.Niue) => "Pacific/Niue",
+  Iana.Pacific(Iana.Pacific.Rarotonga) => "Pacific/Rarotonga",
+  Iana.Pacific(Iana.Pacific.Chatham) => "Pacific/Chatham",
+  Iana.Pacific(Iana.Pacific.Auckland) => "Pacific/Auckland",
+  Iana.Pacific(Iana.Pacific.Noumea) => "Pacific/Noumea",
+  Iana.Pacific(Iana.Pacific.Nauru) => "Pacific/Nauru",
+  Iana.Pacific(Iana.Pacific.Kosrae) => "Pacific/Kosrae",
+  Iana.Pacific(Iana.Pacific.Kwajalein) => "Pacific/Kwajalein",
+  Iana.Pacific(Iana.Pacific.Kiritimati) => "Pacific/Kiritimati",
+  Iana.Pacific(Iana.Pacific.Kanton) => "Pacific/Kanton",
+  Iana.Pacific(Iana.Pacific.Tarawa) => "Pacific/Tarawa",
+  Iana.Pacific(Iana.Pacific.Guam) => "Pacific/Guam",
+  Iana.Pacific(Iana.Pacific.Tahiti) => "Pacific/Tahiti",
+  Iana.Pacific(Iana.Pacific.Marquesas) => "Pacific/Marquesas",
+  Iana.Pacific(Iana.Pacific.Gambier) => "Pacific/Gambier",
+  Iana.Pacific(Iana.Pacific.Fiji) => "Pacific/Fiji",
+  Iana.Antarctica(Iana.Antarctica.Palmer) => "Antarctica/Palmer",
+  Iana.Antarctica(Iana.Antarctica.Macquarie) => "Antarctica/Macquarie",
+  Iana.Antarctica(Iana.Antarctica.Rothera) => "Antarctica/Rothera",
+  Iana.Antarctica(Iana.Antarctica.Vostok) => "Antarctica/Vostok",
+  Iana.Antarctica(Iana.Antarctica.Troll) => "Antarctica/Troll",
+  Iana.Antarctica(Iana.Antarctica.Mawson) => "Antarctica/Mawson",
+  Iana.Antarctica(Iana.Antarctica.Davis) => "Antarctica/Davis",
+  Iana.Antarctica(Iana.Antarctica.Casey) => "Antarctica/Casey",
+  Iana.Europe(Iana.Europe.Kyiv) => "Europe/Kyiv",
+  Iana.Europe(Iana.Europe.Istanbul) => "Europe/Istanbul",
+  Iana.Europe(Iana.Europe.Zurich) => "Europe/Zurich",
+  Iana.Europe(Iana.Europe.Madrid) => "Europe/Madrid",
+  Iana.Europe(Iana.Europe.Belgrade) => "Europe/Belgrade",
+  Iana.Europe(Iana.Europe.Ulyanovsk) => "Europe/Ulyanovsk",
+  Iana.Europe(Iana.Europe.Samara) => "Europe/Samara",
+  Iana.Europe(Iana.Europe.Kirov) => "Europe/Kirov",
+  Iana.Europe(Iana.Europe.Saratov) => "Europe/Saratov",
+  Iana.Europe(Iana.Europe.Volgograd) => "Europe/Volgograd",
+  Iana.Europe(Iana.Europe.Astrakhan) => "Europe/Astrakhan",
+  Iana.Europe(Iana.Europe.Simferopol) => "Europe/Simferopol",
+  Iana.Europe(Iana.Europe.Moscow) => "Europe/Moscow",
+  Iana.Europe(Iana.Europe.Kaliningrad) => "Europe/Kaliningrad",
+  Iana.Europe(Iana.Europe.Bucharest) => "Europe/Bucharest",
+  Iana.Europe(Iana.Europe.Lisbon) => "Europe/Lisbon",
+  Iana.Europe(Iana.Europe.Warsaw) => "Europe/Warsaw",
+  Iana.Europe(Iana.Europe.Chisinau) => "Europe/Chisinau",
+  Iana.Europe(Iana.Europe.Malta) => "Europe/Malta",
+  Iana.Europe(Iana.Europe.Vilnius) => "Europe/Vilnius",
+  Iana.Europe(Iana.Europe.Riga) => "Europe/Riga",
+  Iana.Europe(Iana.Europe.Rome) => "Europe/Rome",
+  Iana.Europe(Iana.Europe.Budapest) => "Europe/Budapest",
+  Iana.Europe(Iana.Europe.Athens) => "Europe/Athens",
+  Iana.Europe(Iana.Europe.Gibraltar) => "Europe/Gibraltar",
+  Iana.Europe(Iana.Europe.Berlin) => "Europe/Berlin",
+  Iana.Europe(Iana.Europe.Paris) => "Europe/Paris",
+  Iana.Europe(Iana.Europe.Helsinki) => "Europe/Helsinki",
+  Iana.Europe(Iana.Europe.Tallinn) => "Europe/Tallinn",
+  Iana.Europe(Iana.Europe.Prague) => "Europe/Prague",
+  Iana.Europe(Iana.Europe.Sofia) => "Europe/Sofia",
+  Iana.Europe(Iana.Europe.Brussels) => "Europe/Brussels",
+  Iana.Europe(Iana.Europe.Minsk) => "Europe/Minsk",
+  Iana.Europe(Iana.Europe.Vienna) => "Europe/Vienna",
+  Iana.Europe(Iana.Europe.Andorra) => "Europe/Andorra",
+  Iana.Europe(Iana.Europe.Tirane) => "Europe/Tirane",
+  Iana.Europe(Iana.Europe.Dublin) => "Europe/Dublin",
+  Iana.Europe(Iana.Europe.London) => "Europe/London",
+  Iana.Africa(Iana.Africa.Ceuta) => "Africa/Ceuta",
+  Iana.Africa(Iana.Africa.Tunis) => "Africa/Tunis",
+  Iana.Africa(Iana.Africa.Juba) => "Africa/Juba",
+  Iana.Africa(Iana.Africa.Khartoum) => "Africa/Khartoum",
+  Iana.Africa(Iana.Africa.Johannesburg) => "Africa/Johannesburg",
+  Iana.Africa(Iana.Africa.SaoTome) => "Africa/Sao_Tome",
+  Iana.Africa(Iana.Africa.Lagos) => "Africa/Lagos",
+  Iana.Africa(Iana.Africa.Windhoek) => "Africa/Windhoek",
+  Iana.Africa(Iana.Africa.Maputo) => "Africa/Maputo",
+  Iana.Africa(Iana.Africa.ElAaiun) => "Africa/El_Aaiun",
+  Iana.Africa(Iana.Africa.Casablanca) => "Africa/Casablanca",
+  Iana.Africa(Iana.Africa.Tripoli) => "Africa/Tripoli",
+  Iana.Africa(Iana.Africa.Monrovia) => "Africa/Monrovia",
+  Iana.Africa(Iana.Africa.Nairobi) => "Africa/Nairobi",
+  Iana.Africa(Iana.Africa.Bissau) => "Africa/Bissau",
+  Iana.Africa(Iana.Africa.Cairo) => "Africa/Cairo",
+  Iana.Africa(Iana.Africa.Abidjan) => "Africa/Abidjan",
+  Iana.Africa(Iana.Africa.Ndjamena) => "Africa/Ndjamena",
+  Iana.Africa(Iana.Africa.Algiers) => "Africa/Algiers",
+  Iana.Asia(Iana.Asia.Anadyr) => "Asia/Anadyr",
+  Iana.Asia(Iana.Asia.Kamchatka) => "Asia/Kamchatka",
+  Iana.Asia(Iana.Asia.UstNera) => "Asia/Ust-Nera",
+  Iana.Asia(Iana.Asia.Srednekolymsk) => "Asia/Srednekolymsk",
+  Iana.Asia(Iana.Asia.Magadan) => "Asia/Magadan",
+  Iana.Asia(Iana.Asia.Sakhalin) => "Asia/Sakhalin",
+  Iana.Asia(Iana.Asia.Khandyga) => "Asia/Khandyga",
+  Iana.Asia(Iana.Asia.Vladivostok) => "Asia/Vladivostok",
+  Iana.Asia(Iana.Asia.Yakutsk) => "Asia/Yakutsk",
+  Iana.Asia(Iana.Asia.Chita) => "Asia/Chita",
+  Iana.Asia(Iana.Asia.Irkutsk) => "Asia/Irkutsk",
+  Iana.Asia(Iana.Asia.Krasnoyarsk) => "Asia/Krasnoyarsk",
+  Iana.Asia(Iana.Asia.Novokuznetsk) => "Asia/Novokuznetsk",
+  Iana.Asia(Iana.Asia.Tomsk) => "Asia/Tomsk",
+  Iana.Asia(Iana.Asia.Novosibirsk) => "Asia/Novosibirsk",
+  Iana.Asia(Iana.Asia.Barnaul) => "Asia/Barnaul",
+  Iana.Asia(Iana.Asia.Omsk) => "Asia/Omsk",
+  Iana.Asia(Iana.Asia.Yekaterinburg) => "Asia/Yekaterinburg",
+  Iana.Asia(Iana.Asia.HoChiMinh) => "Asia/Ho_Chi_Minh",
+  Iana.Asia(Iana.Asia.Tashkent) => "Asia/Tashkent",
+  Iana.Asia(Iana.Asia.Samarkand) => "Asia/Samarkand",
+  Iana.Asia(Iana.Asia.Dubai) => "Asia/Dubai",
+  Iana.Asia(Iana.Asia.Ashgabat) => "Asia/Ashgabat",
+  Iana.Asia(Iana.Asia.Bangkok) => "Asia/Bangkok",
+  Iana.Asia(Iana.Asia.Dushanbe) => "Asia/Dushanbe",
+  Iana.Asia(Iana.Asia.Damascus) => "Asia/Damascus",
+  Iana.Asia(Iana.Asia.Colombo) => "Asia/Colombo",
+  Iana.Asia(Iana.Asia.Singapore) => "Asia/Singapore",
+  Iana.Asia(Iana.Asia.Riyadh) => "Asia/Riyadh",
+  Iana.Asia(Iana.Asia.Qatar) => "Asia/Qatar",
+  Iana.Asia(Iana.Asia.Manila) => "Asia/Manila",
+  Iana.Asia(Iana.Asia.Hebron) => "Asia/Hebron",
+  Iana.Asia(Iana.Asia.Gaza) => "Asia/Gaza",
+  Iana.Asia(Iana.Asia.Karachi) => "Asia/Karachi",
+  Iana.Asia(Iana.Asia.Kathmandu) => "Asia/Kathmandu",
+  Iana.Asia(Iana.Asia.Ulaanbaatar) => "Asia/Ulaanbaatar",
+  Iana.Asia(Iana.Asia.Hovd) => "Asia/Hovd",
+  Iana.Asia(Iana.Asia.Kuching) => "Asia/Kuching",
+  Iana.Asia(Iana.Asia.Beirut) => "Asia/Beirut",
+  Iana.Asia(Iana.Asia.Pyongyang) => "Asia/Pyongyang",
+  Iana.Asia(Iana.Asia.Seoul) => "Asia/Seoul",
+  Iana.Asia(Iana.Asia.Bishkek) => "Asia/Bishkek",
+  Iana.Asia(Iana.Asia.Oral) => "Asia/Oral",
+  Iana.Asia(Iana.Asia.Atyrau) => "Asia/Atyrau",
+  Iana.Asia(Iana.Asia.Aqtau) => "Asia/Aqtau",
+  Iana.Asia(Iana.Asia.Aqtobe) => "Asia/Aqtobe",
+  Iana.Asia(Iana.Asia.Qostanay) => "Asia/Qostanay",
+  Iana.Asia(Iana.Asia.Qyzylorda) => "Asia/Qyzylorda",
+  Iana.Asia(Iana.Asia.Almaty) => "Asia/Almaty",
+  Iana.Asia(Iana.Asia.Amman) => "Asia/Amman",
+  Iana.Asia(Iana.Asia.Tokyo) => "Asia/Tokyo",
+  Iana.Asia(Iana.Asia.Jerusalem) => "Asia/Jerusalem",
+  Iana.Asia(Iana.Asia.Baghdad) => "Asia/Baghdad",
+  Iana.Asia(Iana.Asia.Tehran) => "Asia/Tehran",
+  Iana.Asia(Iana.Asia.Jayapura) => "Asia/Jayapura",
+  Iana.Asia(Iana.Asia.Makassar) => "Asia/Makassar",
+  Iana.Asia(Iana.Asia.Pontianak) => "Asia/Pontianak",
+  Iana.Asia(Iana.Asia.Jakarta) => "Asia/Jakarta",
+  Iana.Asia(Iana.Asia.Kolkata) => "Asia/Kolkata",
+  Iana.Asia(Iana.Asia.Dili) => "Asia/Dili",
+  Iana.Asia(Iana.Asia.Tbilisi) => "Asia/Tbilisi",
+  Iana.Asia(Iana.Asia.Famagusta) => "Asia/Famagusta",
+  Iana.Asia(Iana.Asia.Nicosia) => "Asia/Nicosia",
+  Iana.Asia(Iana.Asia.Macau) => "Asia/Macau",
+  Iana.Asia(Iana.Asia.Taipei) => "Asia/Taipei",
+  Iana.Asia(Iana.Asia.HongKong) => "Asia/Hong_Kong",
+  Iana.Asia(Iana.Asia.Urumqi) => "Asia/Urumqi",
+  Iana.Asia(Iana.Asia.Shanghai) => "Asia/Shanghai",
+  Iana.Asia(Iana.Asia.Yangon) => "Asia/Yangon",
+  Iana.Asia(Iana.Asia.Thimphu) => "Asia/Thimphu",
+  Iana.Asia(Iana.Asia.Dhaka) => "Asia/Dhaka",
+  Iana.Asia(Iana.Asia.Baku) => "Asia/Baku",
+  Iana.Asia(Iana.Asia.Yerevan) => "Asia/Yerevan",
+  Iana.Asia(Iana.Asia.Kabul) => "Asia/Kabul",
+  Iana.Australia(Iana.Australia.LordHowe) => "Australia/Lord_Howe",
+  Iana.Australia(Iana.Australia.BrokenHill) => "Australia/Broken_Hill",
+  Iana.Australia(Iana.Australia.Sydney) => "Australia/Sydney",
+  Iana.Australia(Iana.Australia.Melbourne) => "Australia/Melbourne",
+  Iana.Australia(Iana.Australia.Hobart) => "Australia/Hobart",
+  Iana.Australia(Iana.Australia.Adelaide) => "Australia/Adelaide",
+  Iana.Australia(Iana.Australia.Lindeman) => "Australia/Lindeman",
+  Iana.Australia(Iana.Australia.Brisbane) => "Australia/Brisbane",
+  Iana.Australia(Iana.Australia.Eucla) => "Australia/Eucla",
+  Iana.Australia(Iana.Australia.Perth) => "Australia/Perth",
+  Iana.Australia(Iana.Australia.Darwin) => "Australia/Darwin",
+  Iana.Indian(Iana.Indian.Maldives) => "Indian/Maldives",
+  Iana.Indian(Iana.Indian.Chagos) => "Indian/Chagos",
+  Iana.Indian(Iana.Indian.Mauritius) => "Indian/Mauritius",
+}
+
+// The zone for a canonical IANA name, spelled exactly.
+provide let ianaFromName = (name: String) => match (name) {
+  "EST5EDT" => Some(Iana.EST5EDT),
+  "CST6CDT" => Some(Iana.CST6CDT),
+  "MST7MDT" => Some(Iana.MST7MDT),
+  "PST8PDT" => Some(Iana.PST8PDT),
+  "Etc/GMT+12" => Some(Iana.Etc(Iana.Etc.GmtPlus12)),
+  "Etc/GMT+11" => Some(Iana.Etc(Iana.Etc.GmtPlus11)),
+  "Etc/GMT+10" => Some(Iana.Etc(Iana.Etc.GmtPlus10)),
+  "Etc/GMT+9" => Some(Iana.Etc(Iana.Etc.GmtPlus9)),
+  "Etc/GMT+8" => Some(Iana.Etc(Iana.Etc.GmtPlus8)),
+  "Etc/GMT+7" => Some(Iana.Etc(Iana.Etc.GmtPlus7)),
+  "Etc/GMT+6" => Some(Iana.Etc(Iana.Etc.GmtPlus6)),
+  "Etc/GMT+5" => Some(Iana.Etc(Iana.Etc.GmtPlus5)),
+  "Etc/GMT+4" => Some(Iana.Etc(Iana.Etc.GmtPlus4)),
+  "Etc/GMT+3" => Some(Iana.Etc(Iana.Etc.GmtPlus3)),
+  "Etc/GMT+2" => Some(Iana.Etc(Iana.Etc.GmtPlus2)),
+  "Etc/GMT+1" => Some(Iana.Etc(Iana.Etc.GmtPlus1)),
+  "Etc/GMT-1" => Some(Iana.Etc(Iana.Etc.GmtMinus1)),
+  "Etc/GMT-2" => Some(Iana.Etc(Iana.Etc.GmtMinus2)),
+  "Etc/GMT-3" => Some(Iana.Etc(Iana.Etc.GmtMinus3)),
+  "Etc/GMT-4" => Some(Iana.Etc(Iana.Etc.GmtMinus4)),
+  "Etc/GMT-5" => Some(Iana.Etc(Iana.Etc.GmtMinus5)),
+  "Etc/GMT-6" => Some(Iana.Etc(Iana.Etc.GmtMinus6)),
+  "Etc/GMT-7" => Some(Iana.Etc(Iana.Etc.GmtMinus7)),
+  "Etc/GMT-8" => Some(Iana.Etc(Iana.Etc.GmtMinus8)),
+  "Etc/GMT-9" => Some(Iana.Etc(Iana.Etc.GmtMinus9)),
+  "Etc/GMT-10" => Some(Iana.Etc(Iana.Etc.GmtMinus10)),
+  "Etc/GMT-11" => Some(Iana.Etc(Iana.Etc.GmtMinus11)),
+  "Etc/GMT-12" => Some(Iana.Etc(Iana.Etc.GmtMinus12)),
+  "Etc/GMT-13" => Some(Iana.Etc(Iana.Etc.GmtMinus13)),
+  "Etc/GMT-14" => Some(Iana.Etc(Iana.Etc.GmtMinus14)),
+  "Etc/GMT" => Some(Iana.Etc(Iana.Etc.GMT)),
+  "Etc/UTC" => Some(Iana.Etc(Iana.Etc.UTC)),
+  "America/Caracas" => Some(Iana.America(Iana.America.Caracas)),
+  "America/Montevideo" => Some(Iana.America(Iana.America.Montevideo)),
+  "America/Paramaribo" => Some(Iana.America(Iana.America.Paramaribo)),
+  "America/Lima" => Some(Iana.America(Iana.America.Lima)),
+  "America/Asuncion" => Some(Iana.America(Iana.America.Asuncion)),
+  "America/Guyana" => Some(Iana.America(Iana.America.Guyana)),
+  "America/Cayenne" => Some(Iana.America(Iana.America.Cayenne)),
+  "America/Guayaquil" => Some(Iana.America(Iana.America.Guayaquil)),
+  "America/Bogota" => Some(Iana.America(Iana.America.Bogota)),
+  "America/Punta_Arenas" => Some(Iana.America(Iana.America.PuntaArenas)),
+  "America/Coyhaique" => Some(Iana.America(Iana.America.Coyhaique)),
+  "America/Santiago" => Some(Iana.America(Iana.America.Santiago)),
+  "America/Rio_Branco" => Some(Iana.America(Iana.America.RioBranco)),
+  "America/Eirunepe" => Some(Iana.America(Iana.America.Eirunepe)),
+  "America/Manaus" => Some(Iana.America(Iana.America.Manaus)),
+  "America/Boa_Vista" => Some(Iana.America(Iana.America.BoaVista)),
+  "America/Porto_Velho" => Some(Iana.America(Iana.America.PortoVelho)),
+  "America/Cuiaba" => Some(Iana.America(Iana.America.Cuiaba)),
+  "America/Campo_Grande" => Some(Iana.America(Iana.America.CampoGrande)),
+  "America/Sao_Paulo" => Some(Iana.America(Iana.America.SaoPaulo)),
+  "America/Bahia" => Some(Iana.America(Iana.America.Bahia)),
+  "America/Maceio" => Some(Iana.America(Iana.America.Maceio)),
+  "America/Araguaina" => Some(Iana.America(Iana.America.Araguaina)),
+  "America/Recife" => Some(Iana.America(Iana.America.Recife)),
+  "America/Fortaleza" => Some(Iana.America(Iana.America.Fortaleza)),
+  "America/Santarem" => Some(Iana.America(Iana.America.Santarem)),
+  "America/Belem" => Some(Iana.America(Iana.America.Belem)),
+  "America/Noronha" => Some(Iana.America(Iana.America.Noronha)),
+  "America/La_Paz" => Some(Iana.America(Iana.America.LaPaz)),
+  "America/Argentina/Ushuaia" =>
+    Some(Iana.America(Iana.America.Argentina(Iana.America.Argentina.Ushuaia))),
+  "America/Argentina/Rio_Gallegos" =>
+    Some(
+      Iana.America(Iana.America.Argentina(Iana.America.Argentina.RioGallegos)),
+    ),
+  "America/Argentina/San_Luis" =>
+    Some(Iana.America(Iana.America.Argentina(Iana.America.Argentina.SanLuis))),
+  "America/Argentina/Mendoza" =>
+    Some(Iana.America(Iana.America.Argentina(Iana.America.Argentina.Mendoza))),
+  "America/Argentina/Catamarca" =>
+    Some(Iana.America(Iana.America.Argentina(Iana.America.Argentina.Catamarca))),
+  "America/Argentina/Jujuy" =>
+    Some(Iana.America(Iana.America.Argentina(Iana.America.Argentina.Jujuy))),
+  "America/Argentina/San_Juan" =>
+    Some(Iana.America(Iana.America.Argentina(Iana.America.Argentina.SanJuan))),
+  "America/Argentina/La_Rioja" =>
+    Some(Iana.America(Iana.America.Argentina(Iana.America.Argentina.LaRioja))),
+  "America/Argentina/Tucuman" =>
+    Some(Iana.America(Iana.America.Argentina(Iana.America.Argentina.Tucuman))),
+  "America/Argentina/Salta" =>
+    Some(Iana.America(Iana.America.Argentina(Iana.America.Argentina.Salta))),
+  "America/Argentina/Cordoba" =>
+    Some(Iana.America(Iana.America.Argentina(Iana.America.Argentina.Cordoba))),
+  "America/Argentina/Buenos_Aires" =>
+    Some(
+      Iana.America(Iana.America.Argentina(Iana.America.Argentina.BuenosAires)),
+    ),
+  "America/Grand_Turk" => Some(Iana.America(Iana.America.GrandTurk)),
+  "America/Miquelon" => Some(Iana.America(Iana.America.Miquelon)),
+  "America/Puerto_Rico" => Some(Iana.America(Iana.America.PuertoRico)),
+  "America/Panama" => Some(Iana.America(Iana.America.Panama)),
+  "America/Managua" => Some(Iana.America(Iana.America.Managua)),
+  "America/Martinique" => Some(Iana.America(Iana.America.Martinique)),
+  "America/Jamaica" => Some(Iana.America(Iana.America.Jamaica)),
+  "America/Tegucigalpa" => Some(Iana.America(Iana.America.Tegucigalpa)),
+  "America/Port-au-Prince" => Some(Iana.America(Iana.America.PortAuPrince)),
+  "America/Guatemala" => Some(Iana.America(Iana.America.Guatemala)),
+  "America/El_Salvador" => Some(Iana.America(Iana.America.ElSalvador)),
+  "America/Santo_Domingo" => Some(Iana.America(Iana.America.SantoDomingo)),
+  "America/Havana" => Some(Iana.America(Iana.America.Havana)),
+  "America/Costa_Rica" => Some(Iana.America(Iana.America.CostaRica)),
+  "America/Belize" => Some(Iana.America(Iana.America.Belize)),
+  "America/Barbados" => Some(Iana.America(Iana.America.Barbados)),
+  "America/Tijuana" => Some(Iana.America(Iana.America.Tijuana)),
+  "America/Bahia_Banderas" => Some(Iana.America(Iana.America.BahiaBanderas)),
+  "America/Mazatlan" => Some(Iana.America(Iana.America.Mazatlan)),
+  "America/Hermosillo" => Some(Iana.America(Iana.America.Hermosillo)),
+  "America/Chihuahua" => Some(Iana.America(Iana.America.Chihuahua)),
+  "America/Ojinaga" => Some(Iana.America(Iana.America.Ojinaga)),
+  "America/Ciudad_Juarez" => Some(Iana.America(Iana.America.CiudadJuarez)),
+  "America/Mexico_City" => Some(Iana.America(Iana.America.MexicoCity)),
+  "America/Monterrey" => Some(Iana.America(Iana.America.Monterrey)),
+  "America/Matamoros" => Some(Iana.America(Iana.America.Matamoros)),
+  "America/Merida" => Some(Iana.America(Iana.America.Merida)),
+  "America/Cancun" => Some(Iana.America(Iana.America.Cancun)),
+  "America/Dawson" => Some(Iana.America(Iana.America.Dawson)),
+  "America/Whitehorse" => Some(Iana.America(Iana.America.Whitehorse)),
+  "America/Inuvik" => Some(Iana.America(Iana.America.Inuvik)),
+  "America/Cambridge_Bay" => Some(Iana.America(Iana.America.CambridgeBay)),
+  "America/Rankin_Inlet" => Some(Iana.America(Iana.America.RankinInlet)),
+  "America/Resolute" => Some(Iana.America(Iana.America.Resolute)),
+  "America/Iqaluit" => Some(Iana.America(Iana.America.Iqaluit)),
+  "America/Fort_Nelson" => Some(Iana.America(Iana.America.FortNelson)),
+  "America/Dawson_Creek" => Some(Iana.America(Iana.America.DawsonCreek)),
+  "America/Vancouver" => Some(Iana.America(Iana.America.Vancouver)),
+  "America/Edmonton" => Some(Iana.America(Iana.America.Edmonton)),
+  "America/Swift_Current" => Some(Iana.America(Iana.America.SwiftCurrent)),
+  "America/Regina" => Some(Iana.America(Iana.America.Regina)),
+  "America/Winnipeg" => Some(Iana.America(Iana.America.Winnipeg)),
+  "America/Toronto" => Some(Iana.America(Iana.America.Toronto)),
+  "America/Moncton" => Some(Iana.America(Iana.America.Moncton)),
+  "America/Glace_Bay" => Some(Iana.America(Iana.America.GlaceBay)),
+  "America/Halifax" => Some(Iana.America(Iana.America.Halifax)),
+  "America/Goose_Bay" => Some(Iana.America(Iana.America.GooseBay)),
+  "America/St_Johns" => Some(Iana.America(Iana.America.StJohns)),
+  "America/Menominee" => Some(Iana.America(Iana.America.Menominee)),
+  "America/Detroit" => Some(Iana.America(Iana.America.Detroit)),
+  "America/Kentucky/Monticello" =>
+    Some(Iana.America(Iana.America.Kentucky(Iana.America.Kentucky.Monticello))),
+  "America/Kentucky/Louisville" =>
+    Some(Iana.America(Iana.America.Kentucky(Iana.America.Kentucky.Louisville))),
+  "America/Indiana/Vevay" =>
+    Some(Iana.America(Iana.America.Indiana(Iana.America.Indiana.Vevay))),
+  "America/Indiana/Winamac" =>
+    Some(Iana.America(Iana.America.Indiana(Iana.America.Indiana.Winamac))),
+  "America/Indiana/Knox" =>
+    Some(Iana.America(Iana.America.Indiana(Iana.America.Indiana.Knox))),
+  "America/Indiana/Petersburg" =>
+    Some(Iana.America(Iana.America.Indiana(Iana.America.Indiana.Petersburg))),
+  "America/Indiana/Tell_City" =>
+    Some(Iana.America(Iana.America.Indiana(Iana.America.Indiana.TellCity))),
+  "America/Indiana/Vincennes" =>
+    Some(Iana.America(Iana.America.Indiana(Iana.America.Indiana.Vincennes))),
+  "America/Indiana/Marengo" =>
+    Some(Iana.America(Iana.America.Indiana(Iana.America.Indiana.Marengo))),
+  "America/Indiana/Indianapolis" =>
+    Some(Iana.America(Iana.America.Indiana(Iana.America.Indiana.Indianapolis))),
+  "America/Boise" => Some(Iana.America(Iana.America.Boise)),
+  "America/Phoenix" => Some(Iana.America(Iana.America.Phoenix)),
+  "America/Adak" => Some(Iana.America(Iana.America.Adak)),
+  "America/Nome" => Some(Iana.America(Iana.America.Nome)),
+  "America/Anchorage" => Some(Iana.America(Iana.America.Anchorage)),
+  "America/Yakutat" => Some(Iana.America(Iana.America.Yakutat)),
+  "America/Metlakatla" => Some(Iana.America(Iana.America.Metlakatla)),
+  "America/Sitka" => Some(Iana.America(Iana.America.Sitka)),
+  "America/Juneau" => Some(Iana.America(Iana.America.Juneau)),
+  "America/Los_Angeles" => Some(Iana.America(Iana.America.LosAngeles)),
+  "America/Denver" => Some(Iana.America(Iana.America.Denver)),
+  "America/North_Dakota/Beulah" =>
+    Some(
+      Iana.America(Iana.America.NorthDakota(Iana.America.NorthDakota.Beulah)),
+    ),
+  "America/North_Dakota/New_Salem" =>
+    Some(
+      Iana.America(Iana.America.NorthDakota(Iana.America.NorthDakota.NewSalem)),
+    ),
+  "America/North_Dakota/Center" =>
+    Some(
+      Iana.America(Iana.America.NorthDakota(Iana.America.NorthDakota.Center)),
+    ),
+  "America/Chicago" => Some(Iana.America(Iana.America.Chicago)),
+  "America/New_York" => Some(Iana.America(Iana.America.NewYork)),
+  "America/Thule" => Some(Iana.America(Iana.America.Thule)),
+  "America/Nuuk" => Some(Iana.America(Iana.America.Nuuk)),
+  "America/Scoresbysund" => Some(Iana.America(Iana.America.Scoresbysund)),
+  "America/Danmarkshavn" => Some(Iana.America(Iana.America.Danmarkshavn)),
+  "Atlantic/South_Georgia" => Some(Iana.Atlantic(Iana.Atlantic.SouthGeorgia)),
+  "Atlantic/Stanley" => Some(Iana.Atlantic(Iana.Atlantic.Stanley)),
+  "Atlantic/Bermuda" => Some(Iana.Atlantic(Iana.Atlantic.Bermuda)),
+  "Atlantic/Canary" => Some(Iana.Atlantic(Iana.Atlantic.Canary)),
+  "Atlantic/Madeira" => Some(Iana.Atlantic(Iana.Atlantic.Madeira)),
+  "Atlantic/Azores" => Some(Iana.Atlantic(Iana.Atlantic.Azores)),
+  "Atlantic/Faroe" => Some(Iana.Atlantic(Iana.Atlantic.Faroe)),
+  "Atlantic/Cape_Verde" => Some(Iana.Atlantic(Iana.Atlantic.CapeVerde)),
+  "Pacific/Galapagos" => Some(Iana.Pacific(Iana.Pacific.Galapagos)),
+  "Pacific/Easter" => Some(Iana.Pacific(Iana.Pacific.Easter)),
+  "Pacific/Honolulu" => Some(Iana.Pacific(Iana.Pacific.Honolulu)),
+  "Pacific/Efate" => Some(Iana.Pacific(Iana.Pacific.Efate)),
+  "Pacific/Tongatapu" => Some(Iana.Pacific(Iana.Pacific.Tongatapu)),
+  "Pacific/Fakaofo" => Some(Iana.Pacific(Iana.Pacific.Fakaofo)),
+  "Pacific/Guadalcanal" => Some(Iana.Pacific(Iana.Pacific.Guadalcanal)),
+  "Pacific/Apia" => Some(Iana.Pacific(Iana.Pacific.Apia)),
+  "Pacific/Pago_Pago" => Some(Iana.Pacific(Iana.Pacific.PagoPago)),
+  "Pacific/Pitcairn" => Some(Iana.Pacific(Iana.Pacific.Pitcairn)),
+  "Pacific/Bougainville" => Some(Iana.Pacific(Iana.Pacific.Bougainville)),
+  "Pacific/Port_Moresby" => Some(Iana.Pacific(Iana.Pacific.PortMoresby)),
+  "Pacific/Palau" => Some(Iana.Pacific(Iana.Pacific.Palau)),
+  "Pacific/Norfolk" => Some(Iana.Pacific(Iana.Pacific.Norfolk)),
+  "Pacific/Niue" => Some(Iana.Pacific(Iana.Pacific.Niue)),
+  "Pacific/Rarotonga" => Some(Iana.Pacific(Iana.Pacific.Rarotonga)),
+  "Pacific/Chatham" => Some(Iana.Pacific(Iana.Pacific.Chatham)),
+  "Pacific/Auckland" => Some(Iana.Pacific(Iana.Pacific.Auckland)),
+  "Pacific/Noumea" => Some(Iana.Pacific(Iana.Pacific.Noumea)),
+  "Pacific/Nauru" => Some(Iana.Pacific(Iana.Pacific.Nauru)),
+  "Pacific/Kosrae" => Some(Iana.Pacific(Iana.Pacific.Kosrae)),
+  "Pacific/Kwajalein" => Some(Iana.Pacific(Iana.Pacific.Kwajalein)),
+  "Pacific/Kiritimati" => Some(Iana.Pacific(Iana.Pacific.Kiritimati)),
+  "Pacific/Kanton" => Some(Iana.Pacific(Iana.Pacific.Kanton)),
+  "Pacific/Tarawa" => Some(Iana.Pacific(Iana.Pacific.Tarawa)),
+  "Pacific/Guam" => Some(Iana.Pacific(Iana.Pacific.Guam)),
+  "Pacific/Tahiti" => Some(Iana.Pacific(Iana.Pacific.Tahiti)),
+  "Pacific/Marquesas" => Some(Iana.Pacific(Iana.Pacific.Marquesas)),
+  "Pacific/Gambier" => Some(Iana.Pacific(Iana.Pacific.Gambier)),
+  "Pacific/Fiji" => Some(Iana.Pacific(Iana.Pacific.Fiji)),
+  "Antarctica/Palmer" => Some(Iana.Antarctica(Iana.Antarctica.Palmer)),
+  "Antarctica/Macquarie" => Some(Iana.Antarctica(Iana.Antarctica.Macquarie)),
+  "Antarctica/Rothera" => Some(Iana.Antarctica(Iana.Antarctica.Rothera)),
+  "Antarctica/Vostok" => Some(Iana.Antarctica(Iana.Antarctica.Vostok)),
+  "Antarctica/Troll" => Some(Iana.Antarctica(Iana.Antarctica.Troll)),
+  "Antarctica/Mawson" => Some(Iana.Antarctica(Iana.Antarctica.Mawson)),
+  "Antarctica/Davis" => Some(Iana.Antarctica(Iana.Antarctica.Davis)),
+  "Antarctica/Casey" => Some(Iana.Antarctica(Iana.Antarctica.Casey)),
+  "Europe/Kyiv" => Some(Iana.Europe(Iana.Europe.Kyiv)),
+  "Europe/Istanbul" => Some(Iana.Europe(Iana.Europe.Istanbul)),
+  "Europe/Zurich" => Some(Iana.Europe(Iana.Europe.Zurich)),
+  "Europe/Madrid" => Some(Iana.Europe(Iana.Europe.Madrid)),
+  "Europe/Belgrade" => Some(Iana.Europe(Iana.Europe.Belgrade)),
+  "Europe/Ulyanovsk" => Some(Iana.Europe(Iana.Europe.Ulyanovsk)),
+  "Europe/Samara" => Some(Iana.Europe(Iana.Europe.Samara)),
+  "Europe/Kirov" => Some(Iana.Europe(Iana.Europe.Kirov)),
+  "Europe/Saratov" => Some(Iana.Europe(Iana.Europe.Saratov)),
+  "Europe/Volgograd" => Some(Iana.Europe(Iana.Europe.Volgograd)),
+  "Europe/Astrakhan" => Some(Iana.Europe(Iana.Europe.Astrakhan)),
+  "Europe/Simferopol" => Some(Iana.Europe(Iana.Europe.Simferopol)),
+  "Europe/Moscow" => Some(Iana.Europe(Iana.Europe.Moscow)),
+  "Europe/Kaliningrad" => Some(Iana.Europe(Iana.Europe.Kaliningrad)),
+  "Europe/Bucharest" => Some(Iana.Europe(Iana.Europe.Bucharest)),
+  "Europe/Lisbon" => Some(Iana.Europe(Iana.Europe.Lisbon)),
+  "Europe/Warsaw" => Some(Iana.Europe(Iana.Europe.Warsaw)),
+  "Europe/Chisinau" => Some(Iana.Europe(Iana.Europe.Chisinau)),
+  "Europe/Malta" => Some(Iana.Europe(Iana.Europe.Malta)),
+  "Europe/Vilnius" => Some(Iana.Europe(Iana.Europe.Vilnius)),
+  "Europe/Riga" => Some(Iana.Europe(Iana.Europe.Riga)),
+  "Europe/Rome" => Some(Iana.Europe(Iana.Europe.Rome)),
+  "Europe/Budapest" => Some(Iana.Europe(Iana.Europe.Budapest)),
+  "Europe/Athens" => Some(Iana.Europe(Iana.Europe.Athens)),
+  "Europe/Gibraltar" => Some(Iana.Europe(Iana.Europe.Gibraltar)),
+  "Europe/Berlin" => Some(Iana.Europe(Iana.Europe.Berlin)),
+  "Europe/Paris" => Some(Iana.Europe(Iana.Europe.Paris)),
+  "Europe/Helsinki" => Some(Iana.Europe(Iana.Europe.Helsinki)),
+  "Europe/Tallinn" => Some(Iana.Europe(Iana.Europe.Tallinn)),
+  "Europe/Prague" => Some(Iana.Europe(Iana.Europe.Prague)),
+  "Europe/Sofia" => Some(Iana.Europe(Iana.Europe.Sofia)),
+  "Europe/Brussels" => Some(Iana.Europe(Iana.Europe.Brussels)),
+  "Europe/Minsk" => Some(Iana.Europe(Iana.Europe.Minsk)),
+  "Europe/Vienna" => Some(Iana.Europe(Iana.Europe.Vienna)),
+  "Europe/Andorra" => Some(Iana.Europe(Iana.Europe.Andorra)),
+  "Europe/Tirane" => Some(Iana.Europe(Iana.Europe.Tirane)),
+  "Europe/Dublin" => Some(Iana.Europe(Iana.Europe.Dublin)),
+  "Europe/London" => Some(Iana.Europe(Iana.Europe.London)),
+  "Africa/Ceuta" => Some(Iana.Africa(Iana.Africa.Ceuta)),
+  "Africa/Tunis" => Some(Iana.Africa(Iana.Africa.Tunis)),
+  "Africa/Juba" => Some(Iana.Africa(Iana.Africa.Juba)),
+  "Africa/Khartoum" => Some(Iana.Africa(Iana.Africa.Khartoum)),
+  "Africa/Johannesburg" => Some(Iana.Africa(Iana.Africa.Johannesburg)),
+  "Africa/Sao_Tome" => Some(Iana.Africa(Iana.Africa.SaoTome)),
+  "Africa/Lagos" => Some(Iana.Africa(Iana.Africa.Lagos)),
+  "Africa/Windhoek" => Some(Iana.Africa(Iana.Africa.Windhoek)),
+  "Africa/Maputo" => Some(Iana.Africa(Iana.Africa.Maputo)),
+  "Africa/El_Aaiun" => Some(Iana.Africa(Iana.Africa.ElAaiun)),
+  "Africa/Casablanca" => Some(Iana.Africa(Iana.Africa.Casablanca)),
+  "Africa/Tripoli" => Some(Iana.Africa(Iana.Africa.Tripoli)),
+  "Africa/Monrovia" => Some(Iana.Africa(Iana.Africa.Monrovia)),
+  "Africa/Nairobi" => Some(Iana.Africa(Iana.Africa.Nairobi)),
+  "Africa/Bissau" => Some(Iana.Africa(Iana.Africa.Bissau)),
+  "Africa/Cairo" => Some(Iana.Africa(Iana.Africa.Cairo)),
+  "Africa/Abidjan" => Some(Iana.Africa(Iana.Africa.Abidjan)),
+  "Africa/Ndjamena" => Some(Iana.Africa(Iana.Africa.Ndjamena)),
+  "Africa/Algiers" => Some(Iana.Africa(Iana.Africa.Algiers)),
+  "Asia/Anadyr" => Some(Iana.Asia(Iana.Asia.Anadyr)),
+  "Asia/Kamchatka" => Some(Iana.Asia(Iana.Asia.Kamchatka)),
+  "Asia/Ust-Nera" => Some(Iana.Asia(Iana.Asia.UstNera)),
+  "Asia/Srednekolymsk" => Some(Iana.Asia(Iana.Asia.Srednekolymsk)),
+  "Asia/Magadan" => Some(Iana.Asia(Iana.Asia.Magadan)),
+  "Asia/Sakhalin" => Some(Iana.Asia(Iana.Asia.Sakhalin)),
+  "Asia/Khandyga" => Some(Iana.Asia(Iana.Asia.Khandyga)),
+  "Asia/Vladivostok" => Some(Iana.Asia(Iana.Asia.Vladivostok)),
+  "Asia/Yakutsk" => Some(Iana.Asia(Iana.Asia.Yakutsk)),
+  "Asia/Chita" => Some(Iana.Asia(Iana.Asia.Chita)),
+  "Asia/Irkutsk" => Some(Iana.Asia(Iana.Asia.Irkutsk)),
+  "Asia/Krasnoyarsk" => Some(Iana.Asia(Iana.Asia.Krasnoyarsk)),
+  "Asia/Novokuznetsk" => Some(Iana.Asia(Iana.Asia.Novokuznetsk)),
+  "Asia/Tomsk" => Some(Iana.Asia(Iana.Asia.Tomsk)),
+  "Asia/Novosibirsk" => Some(Iana.Asia(Iana.Asia.Novosibirsk)),
+  "Asia/Barnaul" => Some(Iana.Asia(Iana.Asia.Barnaul)),
+  "Asia/Omsk" => Some(Iana.Asia(Iana.Asia.Omsk)),
+  "Asia/Yekaterinburg" => Some(Iana.Asia(Iana.Asia.Yekaterinburg)),
+  "Asia/Ho_Chi_Minh" => Some(Iana.Asia(Iana.Asia.HoChiMinh)),
+  "Asia/Tashkent" => Some(Iana.Asia(Iana.Asia.Tashkent)),
+  "Asia/Samarkand" => Some(Iana.Asia(Iana.Asia.Samarkand)),
+  "Asia/Dubai" => Some(Iana.Asia(Iana.Asia.Dubai)),
+  "Asia/Ashgabat" => Some(Iana.Asia(Iana.Asia.Ashgabat)),
+  "Asia/Bangkok" => Some(Iana.Asia(Iana.Asia.Bangkok)),
+  "Asia/Dushanbe" => Some(Iana.Asia(Iana.Asia.Dushanbe)),
+  "Asia/Damascus" => Some(Iana.Asia(Iana.Asia.Damascus)),
+  "Asia/Colombo" => Some(Iana.Asia(Iana.Asia.Colombo)),
+  "Asia/Singapore" => Some(Iana.Asia(Iana.Asia.Singapore)),
+  "Asia/Riyadh" => Some(Iana.Asia(Iana.Asia.Riyadh)),
+  "Asia/Qatar" => Some(Iana.Asia(Iana.Asia.Qatar)),
+  "Asia/Manila" => Some(Iana.Asia(Iana.Asia.Manila)),
+  "Asia/Hebron" => Some(Iana.Asia(Iana.Asia.Hebron)),
+  "Asia/Gaza" => Some(Iana.Asia(Iana.Asia.Gaza)),
+  "Asia/Karachi" => Some(Iana.Asia(Iana.Asia.Karachi)),
+  "Asia/Kathmandu" => Some(Iana.Asia(Iana.Asia.Kathmandu)),
+  "Asia/Ulaanbaatar" => Some(Iana.Asia(Iana.Asia.Ulaanbaatar)),
+  "Asia/Hovd" => Some(Iana.Asia(Iana.Asia.Hovd)),
+  "Asia/Kuching" => Some(Iana.Asia(Iana.Asia.Kuching)),
+  "Asia/Beirut" => Some(Iana.Asia(Iana.Asia.Beirut)),
+  "Asia/Pyongyang" => Some(Iana.Asia(Iana.Asia.Pyongyang)),
+  "Asia/Seoul" => Some(Iana.Asia(Iana.Asia.Seoul)),
+  "Asia/Bishkek" => Some(Iana.Asia(Iana.Asia.Bishkek)),
+  "Asia/Oral" => Some(Iana.Asia(Iana.Asia.Oral)),
+  "Asia/Atyrau" => Some(Iana.Asia(Iana.Asia.Atyrau)),
+  "Asia/Aqtau" => Some(Iana.Asia(Iana.Asia.Aqtau)),
+  "Asia/Aqtobe" => Some(Iana.Asia(Iana.Asia.Aqtobe)),
+  "Asia/Qostanay" => Some(Iana.Asia(Iana.Asia.Qostanay)),
+  "Asia/Qyzylorda" => Some(Iana.Asia(Iana.Asia.Qyzylorda)),
+  "Asia/Almaty" => Some(Iana.Asia(Iana.Asia.Almaty)),
+  "Asia/Amman" => Some(Iana.Asia(Iana.Asia.Amman)),
+  "Asia/Tokyo" => Some(Iana.Asia(Iana.Asia.Tokyo)),
+  "Asia/Jerusalem" => Some(Iana.Asia(Iana.Asia.Jerusalem)),
+  "Asia/Baghdad" => Some(Iana.Asia(Iana.Asia.Baghdad)),
+  "Asia/Tehran" => Some(Iana.Asia(Iana.Asia.Tehran)),
+  "Asia/Jayapura" => Some(Iana.Asia(Iana.Asia.Jayapura)),
+  "Asia/Makassar" => Some(Iana.Asia(Iana.Asia.Makassar)),
+  "Asia/Pontianak" => Some(Iana.Asia(Iana.Asia.Pontianak)),
+  "Asia/Jakarta" => Some(Iana.Asia(Iana.Asia.Jakarta)),
+  "Asia/Kolkata" => Some(Iana.Asia(Iana.Asia.Kolkata)),
+  "Asia/Dili" => Some(Iana.Asia(Iana.Asia.Dili)),
+  "Asia/Tbilisi" => Some(Iana.Asia(Iana.Asia.Tbilisi)),
+  "Asia/Famagusta" => Some(Iana.Asia(Iana.Asia.Famagusta)),
+  "Asia/Nicosia" => Some(Iana.Asia(Iana.Asia.Nicosia)),
+  "Asia/Macau" => Some(Iana.Asia(Iana.Asia.Macau)),
+  "Asia/Taipei" => Some(Iana.Asia(Iana.Asia.Taipei)),
+  "Asia/Hong_Kong" => Some(Iana.Asia(Iana.Asia.HongKong)),
+  "Asia/Urumqi" => Some(Iana.Asia(Iana.Asia.Urumqi)),
+  "Asia/Shanghai" => Some(Iana.Asia(Iana.Asia.Shanghai)),
+  "Asia/Yangon" => Some(Iana.Asia(Iana.Asia.Yangon)),
+  "Asia/Thimphu" => Some(Iana.Asia(Iana.Asia.Thimphu)),
+  "Asia/Dhaka" => Some(Iana.Asia(Iana.Asia.Dhaka)),
+  "Asia/Baku" => Some(Iana.Asia(Iana.Asia.Baku)),
+  "Asia/Yerevan" => Some(Iana.Asia(Iana.Asia.Yerevan)),
+  "Asia/Kabul" => Some(Iana.Asia(Iana.Asia.Kabul)),
+  "Australia/Lord_Howe" => Some(Iana.Australia(Iana.Australia.LordHowe)),
+  "Australia/Broken_Hill" => Some(Iana.Australia(Iana.Australia.BrokenHill)),
+  "Australia/Sydney" => Some(Iana.Australia(Iana.Australia.Sydney)),
+  "Australia/Melbourne" => Some(Iana.Australia(Iana.Australia.Melbourne)),
+  "Australia/Hobart" => Some(Iana.Australia(Iana.Australia.Hobart)),
+  "Australia/Adelaide" => Some(Iana.Australia(Iana.Australia.Adelaide)),
+  "Australia/Lindeman" => Some(Iana.Australia(Iana.Australia.Lindeman)),
+  "Australia/Brisbane" => Some(Iana.Australia(Iana.Australia.Brisbane)),
+  "Australia/Eucla" => Some(Iana.Australia(Iana.Australia.Eucla)),
+  "Australia/Perth" => Some(Iana.Australia(Iana.Australia.Perth)),
+  "Australia/Darwin" => Some(Iana.Australia(Iana.Australia.Darwin)),
+  "Indian/Maldives" => Some(Iana.Indian(Iana.Indian.Maldives)),
+  "Indian/Chagos" => Some(Iana.Indian(Iana.Indian.Chagos)),
+  "Indian/Mauritius" => Some(Iana.Indian(Iana.Indian.Mauritius)),
+  _ => None,
+}
+
+provide let est5edt = Iana(Iana.EST5EDT)
+provide let cst6cdt = Iana(Iana.CST6CDT)
+provide let mst7mdt = Iana(Iana.MST7MDT)
+provide let pst8pdt = Iana(Iana.PST8PDT)
+provide module Etc {
+  provide let gmtPlus12 = Iana(Iana.Etc(Iana.Etc.GmtPlus12))
+  provide let gmtPlus11 = Iana(Iana.Etc(Iana.Etc.GmtPlus11))
+  provide let gmtPlus10 = Iana(Iana.Etc(Iana.Etc.GmtPlus10))
+  provide let gmtPlus9 = Iana(Iana.Etc(Iana.Etc.GmtPlus9))
+  provide let gmtPlus8 = Iana(Iana.Etc(Iana.Etc.GmtPlus8))
+  provide let gmtPlus7 = Iana(Iana.Etc(Iana.Etc.GmtPlus7))
+  provide let gmtPlus6 = Iana(Iana.Etc(Iana.Etc.GmtPlus6))
+  provide let gmtPlus5 = Iana(Iana.Etc(Iana.Etc.GmtPlus5))
+  provide let gmtPlus4 = Iana(Iana.Etc(Iana.Etc.GmtPlus4))
+  provide let gmtPlus3 = Iana(Iana.Etc(Iana.Etc.GmtPlus3))
+  provide let gmtPlus2 = Iana(Iana.Etc(Iana.Etc.GmtPlus2))
+  provide let gmtPlus1 = Iana(Iana.Etc(Iana.Etc.GmtPlus1))
+  provide let gmtMinus1 = Iana(Iana.Etc(Iana.Etc.GmtMinus1))
+  provide let gmtMinus2 = Iana(Iana.Etc(Iana.Etc.GmtMinus2))
+  provide let gmtMinus3 = Iana(Iana.Etc(Iana.Etc.GmtMinus3))
+  provide let gmtMinus4 = Iana(Iana.Etc(Iana.Etc.GmtMinus4))
+  provide let gmtMinus5 = Iana(Iana.Etc(Iana.Etc.GmtMinus5))
+  provide let gmtMinus6 = Iana(Iana.Etc(Iana.Etc.GmtMinus6))
+  provide let gmtMinus7 = Iana(Iana.Etc(Iana.Etc.GmtMinus7))
+  provide let gmtMinus8 = Iana(Iana.Etc(Iana.Etc.GmtMinus8))
+  provide let gmtMinus9 = Iana(Iana.Etc(Iana.Etc.GmtMinus9))
+  provide let gmtMinus10 = Iana(Iana.Etc(Iana.Etc.GmtMinus10))
+  provide let gmtMinus11 = Iana(Iana.Etc(Iana.Etc.GmtMinus11))
+  provide let gmtMinus12 = Iana(Iana.Etc(Iana.Etc.GmtMinus12))
+  provide let gmtMinus13 = Iana(Iana.Etc(Iana.Etc.GmtMinus13))
+  provide let gmtMinus14 = Iana(Iana.Etc(Iana.Etc.GmtMinus14))
+  provide let gmt = Iana(Iana.Etc(Iana.Etc.GMT))
+  provide let utc = Iana(Iana.Etc(Iana.Etc.UTC))
+}
+provide module America {
+  provide let caracas = Iana(Iana.America(Iana.America.Caracas))
+  provide let montevideo = Iana(Iana.America(Iana.America.Montevideo))
+  provide let paramaribo = Iana(Iana.America(Iana.America.Paramaribo))
+  provide let lima = Iana(Iana.America(Iana.America.Lima))
+  provide let asuncion = Iana(Iana.America(Iana.America.Asuncion))
+  provide let guyana = Iana(Iana.America(Iana.America.Guyana))
+  provide let cayenne = Iana(Iana.America(Iana.America.Cayenne))
+  provide let guayaquil = Iana(Iana.America(Iana.America.Guayaquil))
+  provide let bogota = Iana(Iana.America(Iana.America.Bogota))
+  provide let puntaArenas = Iana(Iana.America(Iana.America.PuntaArenas))
+  provide let coyhaique = Iana(Iana.America(Iana.America.Coyhaique))
+  provide let santiago = Iana(Iana.America(Iana.America.Santiago))
+  provide let rioBranco = Iana(Iana.America(Iana.America.RioBranco))
+  provide let eirunepe = Iana(Iana.America(Iana.America.Eirunepe))
+  provide let manaus = Iana(Iana.America(Iana.America.Manaus))
+  provide let boaVista = Iana(Iana.America(Iana.America.BoaVista))
+  provide let portoVelho = Iana(Iana.America(Iana.America.PortoVelho))
+  provide let cuiaba = Iana(Iana.America(Iana.America.Cuiaba))
+  provide let campoGrande = Iana(Iana.America(Iana.America.CampoGrande))
+  provide let saoPaulo = Iana(Iana.America(Iana.America.SaoPaulo))
+  provide let bahia = Iana(Iana.America(Iana.America.Bahia))
+  provide let maceio = Iana(Iana.America(Iana.America.Maceio))
+  provide let araguaina = Iana(Iana.America(Iana.America.Araguaina))
+  provide let recife = Iana(Iana.America(Iana.America.Recife))
+  provide let fortaleza = Iana(Iana.America(Iana.America.Fortaleza))
+  provide let santarem = Iana(Iana.America(Iana.America.Santarem))
+  provide let belem = Iana(Iana.America(Iana.America.Belem))
+  provide let noronha = Iana(Iana.America(Iana.America.Noronha))
+  provide let laPaz = Iana(Iana.America(Iana.America.LaPaz))
+  provide module Argentina {
+    provide let ushuaia = Iana(
+      Iana.America(Iana.America.Argentina(Iana.America.Argentina.Ushuaia)),
+    )
+    provide let rioGallegos = Iana(
+      Iana.America(Iana.America.Argentina(Iana.America.Argentina.RioGallegos)),
+    )
+    provide let sanLuis = Iana(
+      Iana.America(Iana.America.Argentina(Iana.America.Argentina.SanLuis)),
+    )
+    provide let mendoza = Iana(
+      Iana.America(Iana.America.Argentina(Iana.America.Argentina.Mendoza)),
+    )
+    provide let catamarca = Iana(
+      Iana.America(Iana.America.Argentina(Iana.America.Argentina.Catamarca)),
+    )
+    provide let jujuy = Iana(
+      Iana.America(Iana.America.Argentina(Iana.America.Argentina.Jujuy)),
+    )
+    provide let sanJuan = Iana(
+      Iana.America(Iana.America.Argentina(Iana.America.Argentina.SanJuan)),
+    )
+    provide let laRioja = Iana(
+      Iana.America(Iana.America.Argentina(Iana.America.Argentina.LaRioja)),
+    )
+    provide let tucuman = Iana(
+      Iana.America(Iana.America.Argentina(Iana.America.Argentina.Tucuman)),
+    )
+    provide let salta = Iana(
+      Iana.America(Iana.America.Argentina(Iana.America.Argentina.Salta)),
+    )
+    provide let cordoba = Iana(
+      Iana.America(Iana.America.Argentina(Iana.America.Argentina.Cordoba)),
+    )
+    provide let buenosAires = Iana(
+      Iana.America(Iana.America.Argentina(Iana.America.Argentina.BuenosAires)),
+    )
+  }
+  provide let grandTurk = Iana(Iana.America(Iana.America.GrandTurk))
+  provide let miquelon = Iana(Iana.America(Iana.America.Miquelon))
+  provide let puertoRico = Iana(Iana.America(Iana.America.PuertoRico))
+  provide let panama = Iana(Iana.America(Iana.America.Panama))
+  provide let managua = Iana(Iana.America(Iana.America.Managua))
+  provide let martinique = Iana(Iana.America(Iana.America.Martinique))
+  provide let jamaica = Iana(Iana.America(Iana.America.Jamaica))
+  provide let tegucigalpa = Iana(Iana.America(Iana.America.Tegucigalpa))
+  provide let portAuPrince = Iana(Iana.America(Iana.America.PortAuPrince))
+  provide let guatemala = Iana(Iana.America(Iana.America.Guatemala))
+  provide let elSalvador = Iana(Iana.America(Iana.America.ElSalvador))
+  provide let santoDomingo = Iana(Iana.America(Iana.America.SantoDomingo))
+  provide let havana = Iana(Iana.America(Iana.America.Havana))
+  provide let costaRica = Iana(Iana.America(Iana.America.CostaRica))
+  provide let belize = Iana(Iana.America(Iana.America.Belize))
+  provide let barbados = Iana(Iana.America(Iana.America.Barbados))
+  provide let tijuana = Iana(Iana.America(Iana.America.Tijuana))
+  provide let bahiaBanderas = Iana(Iana.America(Iana.America.BahiaBanderas))
+  provide let mazatlan = Iana(Iana.America(Iana.America.Mazatlan))
+  provide let hermosillo = Iana(Iana.America(Iana.America.Hermosillo))
+  provide let chihuahua = Iana(Iana.America(Iana.America.Chihuahua))
+  provide let ojinaga = Iana(Iana.America(Iana.America.Ojinaga))
+  provide let ciudadJuarez = Iana(Iana.America(Iana.America.CiudadJuarez))
+  provide let mexicoCity = Iana(Iana.America(Iana.America.MexicoCity))
+  provide let monterrey = Iana(Iana.America(Iana.America.Monterrey))
+  provide let matamoros = Iana(Iana.America(Iana.America.Matamoros))
+  provide let merida = Iana(Iana.America(Iana.America.Merida))
+  provide let cancun = Iana(Iana.America(Iana.America.Cancun))
+  provide let dawson = Iana(Iana.America(Iana.America.Dawson))
+  provide let whitehorse = Iana(Iana.America(Iana.America.Whitehorse))
+  provide let inuvik = Iana(Iana.America(Iana.America.Inuvik))
+  provide let cambridgeBay = Iana(Iana.America(Iana.America.CambridgeBay))
+  provide let rankinInlet = Iana(Iana.America(Iana.America.RankinInlet))
+  provide let resolute = Iana(Iana.America(Iana.America.Resolute))
+  provide let iqaluit = Iana(Iana.America(Iana.America.Iqaluit))
+  provide let fortNelson = Iana(Iana.America(Iana.America.FortNelson))
+  provide let dawsonCreek = Iana(Iana.America(Iana.America.DawsonCreek))
+  provide let vancouver = Iana(Iana.America(Iana.America.Vancouver))
+  provide let edmonton = Iana(Iana.America(Iana.America.Edmonton))
+  provide let swiftCurrent = Iana(Iana.America(Iana.America.SwiftCurrent))
+  provide let regina = Iana(Iana.America(Iana.America.Regina))
+  provide let winnipeg = Iana(Iana.America(Iana.America.Winnipeg))
+  provide let toronto = Iana(Iana.America(Iana.America.Toronto))
+  provide let moncton = Iana(Iana.America(Iana.America.Moncton))
+  provide let glaceBay = Iana(Iana.America(Iana.America.GlaceBay))
+  provide let halifax = Iana(Iana.America(Iana.America.Halifax))
+  provide let gooseBay = Iana(Iana.America(Iana.America.GooseBay))
+  provide let stJohns = Iana(Iana.America(Iana.America.StJohns))
+  provide let menominee = Iana(Iana.America(Iana.America.Menominee))
+  provide let detroit = Iana(Iana.America(Iana.America.Detroit))
+  provide module Kentucky {
+    provide let monticello = Iana(
+      Iana.America(Iana.America.Kentucky(Iana.America.Kentucky.Monticello)),
+    )
+    provide let louisville = Iana(
+      Iana.America(Iana.America.Kentucky(Iana.America.Kentucky.Louisville)),
+    )
+  }
+  provide module Indiana {
+    provide let vevay = Iana(
+      Iana.America(Iana.America.Indiana(Iana.America.Indiana.Vevay)),
+    )
+    provide let winamac = Iana(
+      Iana.America(Iana.America.Indiana(Iana.America.Indiana.Winamac)),
+    )
+    provide let knox = Iana(
+      Iana.America(Iana.America.Indiana(Iana.America.Indiana.Knox)),
+    )
+    provide let petersburg = Iana(
+      Iana.America(Iana.America.Indiana(Iana.America.Indiana.Petersburg)),
+    )
+    provide let tellCity = Iana(
+      Iana.America(Iana.America.Indiana(Iana.America.Indiana.TellCity)),
+    )
+    provide let vincennes = Iana(
+      Iana.America(Iana.America.Indiana(Iana.America.Indiana.Vincennes)),
+    )
+    provide let marengo = Iana(
+      Iana.America(Iana.America.Indiana(Iana.America.Indiana.Marengo)),
+    )
+    provide let indianapolis = Iana(
+      Iana.America(Iana.America.Indiana(Iana.America.Indiana.Indianapolis)),
+    )
+  }
+  provide let boise = Iana(Iana.America(Iana.America.Boise))
+  provide let phoenix = Iana(Iana.America(Iana.America.Phoenix))
+  provide let adak = Iana(Iana.America(Iana.America.Adak))
+  provide let nome = Iana(Iana.America(Iana.America.Nome))
+  provide let anchorage = Iana(Iana.America(Iana.America.Anchorage))
+  provide let yakutat = Iana(Iana.America(Iana.America.Yakutat))
+  provide let metlakatla = Iana(Iana.America(Iana.America.Metlakatla))
+  provide let sitka = Iana(Iana.America(Iana.America.Sitka))
+  provide let juneau = Iana(Iana.America(Iana.America.Juneau))
+  provide let losAngeles = Iana(Iana.America(Iana.America.LosAngeles))
+  provide let denver = Iana(Iana.America(Iana.America.Denver))
+  provide module NorthDakota {
+    provide let beulah = Iana(
+      Iana.America(Iana.America.NorthDakota(Iana.America.NorthDakota.Beulah)),
+    )
+    provide let newSalem = Iana(
+      Iana.America(Iana.America.NorthDakota(Iana.America.NorthDakota.NewSalem)),
+    )
+    provide let center = Iana(
+      Iana.America(Iana.America.NorthDakota(Iana.America.NorthDakota.Center)),
+    )
+  }
+  provide let chicago = Iana(Iana.America(Iana.America.Chicago))
+  provide let newYork = Iana(Iana.America(Iana.America.NewYork))
+  provide let thule = Iana(Iana.America(Iana.America.Thule))
+  provide let nuuk = Iana(Iana.America(Iana.America.Nuuk))
+  provide let scoresbysund = Iana(Iana.America(Iana.America.Scoresbysund))
+  provide let danmarkshavn = Iana(Iana.America(Iana.America.Danmarkshavn))
+}
+provide module Atlantic {
+  provide let southGeorgia = Iana(Iana.Atlantic(Iana.Atlantic.SouthGeorgia))
+  provide let stanley = Iana(Iana.Atlantic(Iana.Atlantic.Stanley))
+  provide let bermuda = Iana(Iana.Atlantic(Iana.Atlantic.Bermuda))
+  provide let canary = Iana(Iana.Atlantic(Iana.Atlantic.Canary))
+  provide let madeira = Iana(Iana.Atlantic(Iana.Atlantic.Madeira))
+  provide let azores = Iana(Iana.Atlantic(Iana.Atlantic.Azores))
+  provide let faroe = Iana(Iana.Atlantic(Iana.Atlantic.Faroe))
+  provide let capeVerde = Iana(Iana.Atlantic(Iana.Atlantic.CapeVerde))
+}
+provide module Pacific {
+  provide let galapagos = Iana(Iana.Pacific(Iana.Pacific.Galapagos))
+  provide let easter = Iana(Iana.Pacific(Iana.Pacific.Easter))
+  provide let honolulu = Iana(Iana.Pacific(Iana.Pacific.Honolulu))
+  provide let efate = Iana(Iana.Pacific(Iana.Pacific.Efate))
+  provide let tongatapu = Iana(Iana.Pacific(Iana.Pacific.Tongatapu))
+  provide let fakaofo = Iana(Iana.Pacific(Iana.Pacific.Fakaofo))
+  provide let guadalcanal = Iana(Iana.Pacific(Iana.Pacific.Guadalcanal))
+  provide let apia = Iana(Iana.Pacific(Iana.Pacific.Apia))
+  provide let pagoPago = Iana(Iana.Pacific(Iana.Pacific.PagoPago))
+  provide let pitcairn = Iana(Iana.Pacific(Iana.Pacific.Pitcairn))
+  provide let bougainville = Iana(Iana.Pacific(Iana.Pacific.Bougainville))
+  provide let portMoresby = Iana(Iana.Pacific(Iana.Pacific.PortMoresby))
+  provide let palau = Iana(Iana.Pacific(Iana.Pacific.Palau))
+  provide let norfolk = Iana(Iana.Pacific(Iana.Pacific.Norfolk))
+  provide let niue = Iana(Iana.Pacific(Iana.Pacific.Niue))
+  provide let rarotonga = Iana(Iana.Pacific(Iana.Pacific.Rarotonga))
+  provide let chatham = Iana(Iana.Pacific(Iana.Pacific.Chatham))
+  provide let auckland = Iana(Iana.Pacific(Iana.Pacific.Auckland))
+  provide let noumea = Iana(Iana.Pacific(Iana.Pacific.Noumea))
+  provide let nauru = Iana(Iana.Pacific(Iana.Pacific.Nauru))
+  provide let kosrae = Iana(Iana.Pacific(Iana.Pacific.Kosrae))
+  provide let kwajalein = Iana(Iana.Pacific(Iana.Pacific.Kwajalein))
+  provide let kiritimati = Iana(Iana.Pacific(Iana.Pacific.Kiritimati))
+  provide let kanton = Iana(Iana.Pacific(Iana.Pacific.Kanton))
+  provide let tarawa = Iana(Iana.Pacific(Iana.Pacific.Tarawa))
+  provide let guam = Iana(Iana.Pacific(Iana.Pacific.Guam))
+  provide let tahiti = Iana(Iana.Pacific(Iana.Pacific.Tahiti))
+  provide let marquesas = Iana(Iana.Pacific(Iana.Pacific.Marquesas))
+  provide let gambier = Iana(Iana.Pacific(Iana.Pacific.Gambier))
+  provide let fiji = Iana(Iana.Pacific(Iana.Pacific.Fiji))
+}
+provide module Antarctica {
+  provide let palmer = Iana(Iana.Antarctica(Iana.Antarctica.Palmer))
+  provide let macquarie = Iana(Iana.Antarctica(Iana.Antarctica.Macquarie))
+  provide let rothera = Iana(Iana.Antarctica(Iana.Antarctica.Rothera))
+  provide let vostok = Iana(Iana.Antarctica(Iana.Antarctica.Vostok))
+  provide let troll = Iana(Iana.Antarctica(Iana.Antarctica.Troll))
+  provide let mawson = Iana(Iana.Antarctica(Iana.Antarctica.Mawson))
+  provide let davis = Iana(Iana.Antarctica(Iana.Antarctica.Davis))
+  provide let casey = Iana(Iana.Antarctica(Iana.Antarctica.Casey))
+}
+provide module Europe {
+  provide let kyiv = Iana(Iana.Europe(Iana.Europe.Kyiv))
+  provide let istanbul = Iana(Iana.Europe(Iana.Europe.Istanbul))
+  provide let zurich = Iana(Iana.Europe(Iana.Europe.Zurich))
+  provide let madrid = Iana(Iana.Europe(Iana.Europe.Madrid))
+  provide let belgrade = Iana(Iana.Europe(Iana.Europe.Belgrade))
+  provide let ulyanovsk = Iana(Iana.Europe(Iana.Europe.Ulyanovsk))
+  provide let samara = Iana(Iana.Europe(Iana.Europe.Samara))
+  provide let kirov = Iana(Iana.Europe(Iana.Europe.Kirov))
+  provide let saratov = Iana(Iana.Europe(Iana.Europe.Saratov))
+  provide let volgograd = Iana(Iana.Europe(Iana.Europe.Volgograd))
+  provide let astrakhan = Iana(Iana.Europe(Iana.Europe.Astrakhan))
+  provide let simferopol = Iana(Iana.Europe(Iana.Europe.Simferopol))
+  provide let moscow = Iana(Iana.Europe(Iana.Europe.Moscow))
+  provide let kaliningrad = Iana(Iana.Europe(Iana.Europe.Kaliningrad))
+  provide let bucharest = Iana(Iana.Europe(Iana.Europe.Bucharest))
+  provide let lisbon = Iana(Iana.Europe(Iana.Europe.Lisbon))
+  provide let warsaw = Iana(Iana.Europe(Iana.Europe.Warsaw))
+  provide let chisinau = Iana(Iana.Europe(Iana.Europe.Chisinau))
+  provide let malta = Iana(Iana.Europe(Iana.Europe.Malta))
+  provide let vilnius = Iana(Iana.Europe(Iana.Europe.Vilnius))
+  provide let riga = Iana(Iana.Europe(Iana.Europe.Riga))
+  provide let rome = Iana(Iana.Europe(Iana.Europe.Rome))
+  provide let budapest = Iana(Iana.Europe(Iana.Europe.Budapest))
+  provide let athens = Iana(Iana.Europe(Iana.Europe.Athens))
+  provide let gibraltar = Iana(Iana.Europe(Iana.Europe.Gibraltar))
+  provide let berlin = Iana(Iana.Europe(Iana.Europe.Berlin))
+  provide let paris = Iana(Iana.Europe(Iana.Europe.Paris))
+  provide let helsinki = Iana(Iana.Europe(Iana.Europe.Helsinki))
+  provide let tallinn = Iana(Iana.Europe(Iana.Europe.Tallinn))
+  provide let prague = Iana(Iana.Europe(Iana.Europe.Prague))
+  provide let sofia = Iana(Iana.Europe(Iana.Europe.Sofia))
+  provide let brussels = Iana(Iana.Europe(Iana.Europe.Brussels))
+  provide let minsk = Iana(Iana.Europe(Iana.Europe.Minsk))
+  provide let vienna = Iana(Iana.Europe(Iana.Europe.Vienna))
+  provide let andorra = Iana(Iana.Europe(Iana.Europe.Andorra))
+  provide let tirane = Iana(Iana.Europe(Iana.Europe.Tirane))
+  provide let dublin = Iana(Iana.Europe(Iana.Europe.Dublin))
+  provide let london = Iana(Iana.Europe(Iana.Europe.London))
+}
+provide module Africa {
+  provide let ceuta = Iana(Iana.Africa(Iana.Africa.Ceuta))
+  provide let tunis = Iana(Iana.Africa(Iana.Africa.Tunis))
+  provide let juba = Iana(Iana.Africa(Iana.Africa.Juba))
+  provide let khartoum = Iana(Iana.Africa(Iana.Africa.Khartoum))
+  provide let johannesburg = Iana(Iana.Africa(Iana.Africa.Johannesburg))
+  provide let saoTome = Iana(Iana.Africa(Iana.Africa.SaoTome))
+  provide let lagos = Iana(Iana.Africa(Iana.Africa.Lagos))
+  provide let windhoek = Iana(Iana.Africa(Iana.Africa.Windhoek))
+  provide let maputo = Iana(Iana.Africa(Iana.Africa.Maputo))
+  provide let elAaiun = Iana(Iana.Africa(Iana.Africa.ElAaiun))
+  provide let casablanca = Iana(Iana.Africa(Iana.Africa.Casablanca))
+  provide let tripoli = Iana(Iana.Africa(Iana.Africa.Tripoli))
+  provide let monrovia = Iana(Iana.Africa(Iana.Africa.Monrovia))
+  provide let nairobi = Iana(Iana.Africa(Iana.Africa.Nairobi))
+  provide let bissau = Iana(Iana.Africa(Iana.Africa.Bissau))
+  provide let cairo = Iana(Iana.Africa(Iana.Africa.Cairo))
+  provide let abidjan = Iana(Iana.Africa(Iana.Africa.Abidjan))
+  provide let ndjamena = Iana(Iana.Africa(Iana.Africa.Ndjamena))
+  provide let algiers = Iana(Iana.Africa(Iana.Africa.Algiers))
+}
+provide module Asia {
+  provide let anadyr = Iana(Iana.Asia(Iana.Asia.Anadyr))
+  provide let kamchatka = Iana(Iana.Asia(Iana.Asia.Kamchatka))
+  provide let ustNera = Iana(Iana.Asia(Iana.Asia.UstNera))
+  provide let srednekolymsk = Iana(Iana.Asia(Iana.Asia.Srednekolymsk))
+  provide let magadan = Iana(Iana.Asia(Iana.Asia.Magadan))
+  provide let sakhalin = Iana(Iana.Asia(Iana.Asia.Sakhalin))
+  provide let khandyga = Iana(Iana.Asia(Iana.Asia.Khandyga))
+  provide let vladivostok = Iana(Iana.Asia(Iana.Asia.Vladivostok))
+  provide let yakutsk = Iana(Iana.Asia(Iana.Asia.Yakutsk))
+  provide let chita = Iana(Iana.Asia(Iana.Asia.Chita))
+  provide let irkutsk = Iana(Iana.Asia(Iana.Asia.Irkutsk))
+  provide let krasnoyarsk = Iana(Iana.Asia(Iana.Asia.Krasnoyarsk))
+  provide let novokuznetsk = Iana(Iana.Asia(Iana.Asia.Novokuznetsk))
+  provide let tomsk = Iana(Iana.Asia(Iana.Asia.Tomsk))
+  provide let novosibirsk = Iana(Iana.Asia(Iana.Asia.Novosibirsk))
+  provide let barnaul = Iana(Iana.Asia(Iana.Asia.Barnaul))
+  provide let omsk = Iana(Iana.Asia(Iana.Asia.Omsk))
+  provide let yekaterinburg = Iana(Iana.Asia(Iana.Asia.Yekaterinburg))
+  provide let hoChiMinh = Iana(Iana.Asia(Iana.Asia.HoChiMinh))
+  provide let tashkent = Iana(Iana.Asia(Iana.Asia.Tashkent))
+  provide let samarkand = Iana(Iana.Asia(Iana.Asia.Samarkand))
+  provide let dubai = Iana(Iana.Asia(Iana.Asia.Dubai))
+  provide let ashgabat = Iana(Iana.Asia(Iana.Asia.Ashgabat))
+  provide let bangkok = Iana(Iana.Asia(Iana.Asia.Bangkok))
+  provide let dushanbe = Iana(Iana.Asia(Iana.Asia.Dushanbe))
+  provide let damascus = Iana(Iana.Asia(Iana.Asia.Damascus))
+  provide let colombo = Iana(Iana.Asia(Iana.Asia.Colombo))
+  provide let singapore = Iana(Iana.Asia(Iana.Asia.Singapore))
+  provide let riyadh = Iana(Iana.Asia(Iana.Asia.Riyadh))
+  provide let qatar = Iana(Iana.Asia(Iana.Asia.Qatar))
+  provide let manila = Iana(Iana.Asia(Iana.Asia.Manila))
+  provide let hebron = Iana(Iana.Asia(Iana.Asia.Hebron))
+  provide let gaza = Iana(Iana.Asia(Iana.Asia.Gaza))
+  provide let karachi = Iana(Iana.Asia(Iana.Asia.Karachi))
+  provide let kathmandu = Iana(Iana.Asia(Iana.Asia.Kathmandu))
+  provide let ulaanbaatar = Iana(Iana.Asia(Iana.Asia.Ulaanbaatar))
+  provide let hovd = Iana(Iana.Asia(Iana.Asia.Hovd))
+  provide let kuching = Iana(Iana.Asia(Iana.Asia.Kuching))
+  provide let beirut = Iana(Iana.Asia(Iana.Asia.Beirut))
+  provide let pyongyang = Iana(Iana.Asia(Iana.Asia.Pyongyang))
+  provide let seoul = Iana(Iana.Asia(Iana.Asia.Seoul))
+  provide let bishkek = Iana(Iana.Asia(Iana.Asia.Bishkek))
+  provide let oral = Iana(Iana.Asia(Iana.Asia.Oral))
+  provide let atyrau = Iana(Iana.Asia(Iana.Asia.Atyrau))
+  provide let aqtau = Iana(Iana.Asia(Iana.Asia.Aqtau))
+  provide let aqtobe = Iana(Iana.Asia(Iana.Asia.Aqtobe))
+  provide let qostanay = Iana(Iana.Asia(Iana.Asia.Qostanay))
+  provide let qyzylorda = Iana(Iana.Asia(Iana.Asia.Qyzylorda))
+  provide let almaty = Iana(Iana.Asia(Iana.Asia.Almaty))
+  provide let amman = Iana(Iana.Asia(Iana.Asia.Amman))
+  provide let tokyo = Iana(Iana.Asia(Iana.Asia.Tokyo))
+  provide let jerusalem = Iana(Iana.Asia(Iana.Asia.Jerusalem))
+  provide let baghdad = Iana(Iana.Asia(Iana.Asia.Baghdad))
+  provide let tehran = Iana(Iana.Asia(Iana.Asia.Tehran))
+  provide let jayapura = Iana(Iana.Asia(Iana.Asia.Jayapura))
+  provide let makassar = Iana(Iana.Asia(Iana.Asia.Makassar))
+  provide let pontianak = Iana(Iana.Asia(Iana.Asia.Pontianak))
+  provide let jakarta = Iana(Iana.Asia(Iana.Asia.Jakarta))
+  provide let kolkata = Iana(Iana.Asia(Iana.Asia.Kolkata))
+  provide let dili = Iana(Iana.Asia(Iana.Asia.Dili))
+  provide let tbilisi = Iana(Iana.Asia(Iana.Asia.Tbilisi))
+  provide let famagusta = Iana(Iana.Asia(Iana.Asia.Famagusta))
+  provide let nicosia = Iana(Iana.Asia(Iana.Asia.Nicosia))
+  provide let macau = Iana(Iana.Asia(Iana.Asia.Macau))
+  provide let taipei = Iana(Iana.Asia(Iana.Asia.Taipei))
+  provide let hongKong = Iana(Iana.Asia(Iana.Asia.HongKong))
+  provide let urumqi = Iana(Iana.Asia(Iana.Asia.Urumqi))
+  provide let shanghai = Iana(Iana.Asia(Iana.Asia.Shanghai))
+  provide let yangon = Iana(Iana.Asia(Iana.Asia.Yangon))
+  provide let thimphu = Iana(Iana.Asia(Iana.Asia.Thimphu))
+  provide let dhaka = Iana(Iana.Asia(Iana.Asia.Dhaka))
+  provide let baku = Iana(Iana.Asia(Iana.Asia.Baku))
+  provide let yerevan = Iana(Iana.Asia(Iana.Asia.Yerevan))
+  provide let kabul = Iana(Iana.Asia(Iana.Asia.Kabul))
+}
+provide module Australia {
+  provide let lordHowe = Iana(Iana.Australia(Iana.Australia.LordHowe))
+  provide let brokenHill = Iana(Iana.Australia(Iana.Australia.BrokenHill))
+  provide let sydney = Iana(Iana.Australia(Iana.Australia.Sydney))
+  provide let melbourne = Iana(Iana.Australia(Iana.Australia.Melbourne))
+  provide let hobart = Iana(Iana.Australia(Iana.Australia.Hobart))
+  provide let adelaide = Iana(Iana.Australia(Iana.Australia.Adelaide))
+  provide let lindeman = Iana(Iana.Australia(Iana.Australia.Lindeman))
+  provide let brisbane = Iana(Iana.Australia(Iana.Australia.Brisbane))
+  provide let eucla = Iana(Iana.Australia(Iana.Australia.Eucla))
+  provide let perth = Iana(Iana.Australia(Iana.Australia.Perth))
+  provide let darwin = Iana(Iana.Australia(Iana.Australia.Darwin))
+}
+provide module Indian {
+  provide let maldives = Iana(Iana.Indian(Iana.Indian.Maldives))
+  provide let chagos = Iana(Iana.Indian(Iana.Indian.Chagos))
+  provide let mauritius = Iana(Iana.Indian(Iana.Indian.Mauritius))
+}
+// END GENERATED: iana
+
+provide let utc = Utc
+
+/**
+ * A fixed offset in whole minutes from UTC, `-1439` through `1439`.
+ * 
+ * @example
+ * let z = TimeZone.fixed(60)
+ * match (z) {
+ *   Ok(z) => print(z),
+ *   Err(err) => print(err),
+ * }
+ */
+provide let fixed = (minutes: Number) => {
+  if (!Number.isInteger(minutes)) {
+    Err(DateTimeError.InvalidOffset("Offset minutes must be an integer"))
+  } else if (minutes < -1439 || minutes > 1439) {
+    Err(DateTimeError.InvalidOffset("Offset minutes out of supported range"))
+  } else {
+    Ok(FixedOffset(minutes))
+  }
+}
+
+/**
+ * A fixed offset in hours and minutes from UTC. `offset(-5)` is five hours before UTC.
+ * `offset(-3, -30)` is three hours thirty minutes before UTC.
+ * Hour and minute can share a sign, or the minute can be `0`.
+ * 
+ * @example
+ * let z = TimeZone.offset(-5)
+ * match (z) {
+ *   Ok(z) => print(z),
+ *   Err(err) => print(err),
+ * }
+ */
+provide let offset = (hours: Number, minutes=0: Number) => {
+  if (!Number.isInteger(hours) || !Number.isInteger(minutes)) {
+    Err(
+      DateTimeError.InvalidOffset("Offset hours and minutes must be integers"),
+    )
+  } else if (minutes != 0 && hours < 0 != minutes < 0) {
+    Err(
+      DateTimeError.InvalidOffset(
+        "Offset hour and minute must have the same sign",
+      ),
+    )
+  } else if (hours < -23 || hours > 23 || minutes < -59 || minutes > 59) {
+    Err(DateTimeError.InvalidOffset("Offset out of supported range"))
+  } else {
+    fixed(hours * 60 + minutes)
+  }
+}
+
+// The canonical zone name for a name (case-insensitive), following links.
+let canonicalName = (name: String) => TzDatabase.canonicalName(name)
+
+/**
+ * The IANA zone for a name. links resolve to the canonical zone,
+ * so `iana("US/Eastern")` is `TimeZone.America.newYork`. (also case-insensitive)
+ * 
+ * @example
+ * let z = TimeZone.iana("US/Eastern")
+ * match (z) {
+ *   Ok(z) => print(z),
+ *   Err(err) => print(err),
+ * }
+ */
+provide let iana = (name: String) => {
+  let found = match (canonicalName(name)) {
+    Some(canon) => ianaFromName(canon),
+    None => None,
+  }
+  match (found) {
+    Some(zone) => Ok(Iana(zone)),
+    None =>
+      Err(DateTimeError.UnsupportedZone("Unknown IANA time zone: " ++ name)),
+  }
+}
+
+/**
+ * `Z` for UTC, `±HH:MM` for a fixed offset, the canonical name for an IANA
+ * zone.
+ *
+ * @example print(TimeZone.toString(TimeZone.utc)) // "Z"
+ * @example
+ * let fixedZone = TimeZone.fixed(60)
+ * match (fixedZone) {
+ *   Ok(zone) => print(TimeZone.toString(zone)),
+ *   Err(err) => print(err),
+ * } // "+01:00"
+ * @example print(TimeZone.toString(TimeZone.America.toronto)) // "America/Toronto"
+
+ */
+provide let toString = (zone: TimeZone) => {
+  match (zone) {
+    Utc => "Z",
+    FixedOffset(m) => Iso.numericOffsetString(m),
+    Iana(z) => ianaToName(z),
+  }
+}
+
+let zoneFromOffset = (off: Iso.ParsedOffset) => {
+  if (off.hasSeconds || off.subminute) {
+    Err(DateTimeError.Parse("Time zone offset must be minute precision"))
+  } else if (off.isZ) {
+    Ok(Utc)
+  } else {
+    fixed(off.minutes)
+  }
+}
+
+/**
+ * Read `Z`, a numeric offset (`+05:30`, `+0530`, `+05`), or an IANA name.
+ */
+provide let parse = (text: String) => {
+  let chars = String.explode(text)
+  let len = Array.length(chars)
+  let asOffset = match (Iso.readOffset(text, chars, len, 0)) {
+    Ok(off) => if (off.at == len) Some(zoneFromOffset(off)) else None,
+    Err(_) => None,
+  }
+  match (asOffset) {
+    Some(result) => result,
+    None => {
+      if (len > 0 && (chars[0] == '+' || chars[0] == '-')) {
+        Err(DateTimeError.Parse("Invalid time zone offset"))
+      } else {
+        iana(text)
+      }
+    },
+  }
+}
+
+/**
+ * The offset of a fixed or UTC zone, in minutes east of UTC.
+ */
+provide let offsetMinutesFixed = (zone: TimeZone) => {
+  match (zone) {
+    Utc => Ok(0),
+    FixedOffset(m) => Ok(m),
+    Iana(_) =>
+      Err(DateTimeError.UnsupportedZone("Use offsetAt for IANA zones")),
+  }
+}
+
+let zoneInfo = (z: Iana.Iana) => TzDatabase.findZone(ianaToName(z))
+
+let offsetSecondsOf = (info: ZoneInfo) => {
+  let fromTransitions = List.map(
+    (tr: ZoneTransition) => tr.offsetSeconds,
+    info.transitions
+  )
+  let fromTail = match (info.tail) {
+    None => [],
+    Some(tail) => List.map((rule: Rule) => {
+      let save = rule.saveSeconds
+      tail.stdOffsetSeconds + save
+    }, tail.rules),
+  }
+  List.unique(List.append(fromTransitions, fromTail))
+}
+
+/**
+ * Offsets (minutes east of UTC) this zone has used. Fixed zones return one.
+ * A second-level offset is truncated toward zero.
+ */
+provide let knownOffsets = (zone: TimeZone) => {
+  match (zone) {
+    Utc => [0],
+    FixedOffset(minutes) => [minutes],
+    Iana(z) => {
+      match (zoneInfo(z)) {
+        None => [],
+        Some(info) =>
+          List.unique(
+            List.map(
+              seconds => Number.trunc(seconds / 60),
+              offsetSecondsOf(info)
+            )
+          ),
+      }
+    },
+  }
+}
+
+/**
+ * Offsets in seconds east of UTC this zone has used. Fixed zones return one.
+ */
+provide let knownOffsetSeconds = (zone: TimeZone) => {
+  match (zone) {
+    Utc => [0],
+    FixedOffset(minutes) => [minutes * 60],
+    Iana(z) => {
+      match (zoneInfo(z)) {
+        None => [],
+        Some(info) => offsetSecondsOf(info),
+      }
+    },
+  }
+}
+
+let beforeAll = -62135596800L
+
+/**
+ * The transition in force at an instant: its start, offset, daylight flag,
+ * and abbreviation.
+ */
+provide let transitionAt = (zone: TimeZone, instant: Instant) => {
+  let (epochSeconds, _) = Time.floorDivRem(
+    instant.epochNanos,
+    Time.nanosPerSecond
+  )
+  match (zone) {
+    Utc =>
+      Ok(
+        {
+          epochSeconds: beforeAll,
+          offsetSeconds: 0,
+          offsetMinutes: 0,
+          isDst: false,
+          abbrev: "UTC",
+        }: ZoneTransition,
+      ),
+    FixedOffset(m) =>
+      Ok(
+        {
+          epochSeconds: beforeAll,
+          offsetSeconds: m * 60,
+          offsetMinutes: m,
+          isDst: false,
+          abbrev: "UTC",
+        }: ZoneTransition,
+      ),
+    Iana(z) => {
+      match (zoneInfo(z)) {
+        None =>
+          Err(
+            DateTimeError.UnsupportedZone(
+              "Unknown IANA time zone: " ++ ianaToName(z),
+            ),
+          ),
+        Some(info) => match (TzDatabase.transitionAt(info, epochSeconds)) {
+          Some(tr) => Ok(tr),
+          None =>
+            Err(
+              DateTimeError.UnsupportedZone(
+                "No zone transition covers this instant",
+              ),
+            ),
+        },
+      }
+    },
+  }
+}
+
+/**
+ * Seconds east of UTC at an instant.
+ */
+provide let offsetSecondsAt = (zone: TimeZone, instant: Instant) => {
+  match (transitionAt(zone, instant)) {
+    Ok(tr) => Ok(tr.offsetSeconds),
+    Err(err) => Err(err),
+  }
+}
+
+/**
+ * Minutes east of UTC at an instant.
+ */
+provide let offsetAt = (zone: TimeZone, instant: Instant) => {
+  match (transitionAt(zone, instant)) {
+    Ok(tr) => Ok(tr.offsetMinutes),
+    Err(err) => Err(err),
+  }
+}
+
+/**
+ * Order: `Utc`, then `FixedOffset` by minutes, then `Iana` by canonical name.
+ */
+provide let compare = (a: TimeZone, b: TimeZone) => {
+  let rank = (z: TimeZone) => match (z) {
+    Utc => 0,
+    FixedOffset(_) => 1,
+    Iana(_) => 2,
+  }
+  let ra = rank(a)
+  let rb = rank(b)
+  if (ra != rb) {
+    if (ra < rb) -1 else 1
+  } else {
+    match ((a, b)) {
+      (FixedOffset(x), FixedOffset(y)) =>
+        if (x == y) {
+          0
+        } else if (x < y) {
+          -1
+        } else {
+          1
+        },
+      (Iana(x), Iana(y)) => {
+        compare(ianaToName(x), ianaToName(y))
+      },
+      _ => 0,
+    }
+  }
+}
+
+/**
+ * Same variant, and for IANA the same canonical zone. `Utc`,
+ * `FixedOffset(0)`, and `Etc/UTC` are three different zones.
+ */
+provide let (==) = (a: TimeZone, b: TimeZone) => compare(a, b) == 0
+
+/**
+ * Same variant, and for IANA the same canonical zone. `Utc`,
+ * `FixedOffset(0)`, and `Etc/UTC` are three different zones.
+ */
+provide let (!=) = (a: TimeZone, b: TimeZone) => compare(a, b) != 0
+
+/**
+ * Same variant, and for IANA the same canonical zone. `Utc`,
+ * `FixedOffset(0)`, and `Etc/UTC` are three different zones.
+ */
+provide let (<) = (a: TimeZone, b: TimeZone) => compare(a, b) < 0
+
+/**
+ * Same variant, and for IANA the same canonical zone. `Utc`,
+ * `FixedOffset(0)`, and `Etc/UTC` are three different zones.
+ */
+provide let (<=) = (a: TimeZone, b: TimeZone) => compare(a, b) <= 0
+
+/**
+ * Same variant, and for IANA the same canonical zone. `Utc`,
+ * `FixedOffset(0)`, and `Etc/UTC` are three different zones.
+ */
+provide let (>) = (a: TimeZone, b: TimeZone) => compare(a, b) > 0
+
+/**
+ * Same variant, and for IANA the same canonical zone. `Utc`,
+ * `FixedOffset(0)`, and `Etc/UTC` are three different zones.
+ */
+provide let (>=) = (a: TimeZone, b: TimeZone) => compare(a, b) >= 0

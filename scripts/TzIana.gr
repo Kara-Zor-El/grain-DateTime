@@ -1,0 +1,242 @@
+/**
+ * Render the nested IANA enum, the value tree, and
+ * the name tables from a list of canonical zone names.
+ *
+ *  1. Split the component on `_` and `-`.
+ *  2. Uppercase the first character of each piece and keep the rest.
+ *  3. In `Etc`, `GMT+N` is `GmtPlusN` and `GMT-N` is `GmtMinusN`.
+ *  4. A leading digit gets a `Z` prefix.
+ *  5. Two names that land on the same identifier are a codegen failure.
+ */
+module TzIana
+
+from "@std/array" include Array
+from "@std/char" include Char
+from "@std/list" include List
+from "@std/string" include String
+
+let isDigits = (text: String) => {
+  return Array.every(c => Char.Ascii.isDigit(c), String.explode(text))
+}
+
+/**
+ * Grain identifier for one path component. `inEtc` turns on the `GMT±N` rule.
+ */
+provide let spell = (component: String, inEtc: Bool) => {
+  let base = if (
+    inEtc
+    && (
+      String.startsWith("GMT+", component)
+      || String.startsWith("GMT-", component)
+    )
+    && isDigits(String.slice(4, component))
+  ) {
+    let sign = if (String.startsWith("GMT+", component)) "Plus" else "Minus"
+    "Gmt" ++ sign ++ String.slice(4, component)
+  } else {
+    let pieces = String.split("_", String.replaceAll("-", "_", component))
+    let mut out = ""
+    Array.forEach(piece => {
+      if (String.length(piece) > 0) {
+        out = out
+          ++ String.toAsciiUppercase(String.slice(0, end=1, piece))
+          ++ String.slice(1, piece)
+      }
+    }, pieces)
+    out
+  }
+  if (String.length(base) == 0) fail "empty identifier for: " ++ component
+  String.forEachChar(c => {
+    if (!Char.Ascii.isDigit(c) && !Char.Ascii.isAlpha(c)) {
+      fail "identifier has a non-alphanumeric character: " ++ component
+    }
+  }, base)
+  if (Char.Ascii.isDigit(String.charAt(0, base))) {
+    "Z" ++ base
+  } else {
+    base
+  }
+}
+
+/**
+ * Lowercase leaf for the value tree.
+ * 
+ * An all-caps identifier is lowercased (ex. `UTC` is `utc`).
+ * Otherwise only the first letter is (`NewYork` is`newYork`).
+ */
+provide let valueName = (ident: String) => {
+  let chars = String.explode(ident)
+  let allCaps = Array.some(c => Char.Ascii.isAlpha(c), chars)
+    && Array.every(
+      c => !Char.Ascii.isAlpha(c) || Char.Ascii.toLowercase(c) != c,
+      chars
+    )
+  if (allCaps) {
+    String.toAsciiLowercase(ident)
+  } else {
+    String.toAsciiLowercase(String.slice(0, end=1, ident))
+      ++ String.slice(1, ident)
+  }
+}
+
+let heads = (entries: List<List<String>>) => {
+  let firsts = List.reduce((acc, e) => match (e) {
+    [h, ..._] => [h, ...acc],
+    [] => acc,
+  }, [], entries)
+  List.unique(firsts)
+}
+
+let tailsOf = (entries: List<List<String>>, head: String) => {
+  List.reverse(List.reduce((acc, e) => match (e) {
+    [h, t, ...rest] => if (h == head) [[t, ...rest], ...acc] else acc,
+    _ => acc,
+  }, [], entries))
+}
+
+let hasLeaf = (entries: List<List<String>>, head: String) => {
+  List.some(e => match (e) {
+    [h] => h == head,
+    _ => false,
+  }, entries)
+}
+
+let checkUnique = (where: String, idents: List<String>) => {
+  let sorted = List.sort(idents)
+  let rec go = xs => match (xs) {
+    [a, b, ..._] when a == b =>
+      fail "identifier collision in " ++ where ++ ": " ++ a,
+    [_, ...rest] => go(rest),
+    [] => void,
+  }
+  go(sorted)
+}
+
+let ctorPath = (prefix: String, idents: List<String>) => {
+  let rec go = (pfx, xs) => match (xs) {
+    [] => "",
+    [x] => pfx ++ "." ++ x,
+    [x, ...rest] => pfx ++ "." ++ x ++ "(" ++ go(pfx ++ "." ++ x, rest) ++ ")",
+  }
+  go(prefix, idents)
+}
+
+let rec renderEnum = (
+  entries: List<List<String>>,
+  path: List<String>,
+  isTop: Bool,
+) => {
+  let hs = heads(entries)
+  let inEtc = match (path) {
+    ["Etc"] => true,
+    _ => false,
+  }
+  let idents = List.map(h => spell(h, inEtc), hs)
+  checkUnique(if (isTop) "Iana" else List.join("/", path), idents)
+  let mut modules = ""
+  let mut variants = ""
+  List.forEach(h => {
+    let ident = spell(h, inEtc)
+    let subs = tailsOf(entries, h)
+    let leaf = hasLeaf(entries, h)
+    if (leaf && List.length(subs) > 0) {
+      fail "zone is both a zone and a group: " ++ h
+    }
+    if (List.length(subs) > 0) {
+      modules = modules
+        ++ "provide module "
+        ++ ident
+        ++ " {\n"
+        ++ renderEnum(subs, List.append(path, [ident]), false)
+        ++ "}\n"
+      variants = variants ++ "  " ++ ident ++ "(" ++ ident ++ ".City),\n"
+    } else {
+      variants = variants ++ "  " ++ ident ++ ",\n"
+    }
+  }, hs)
+  let enumName = if (isTop) "Iana" else "City"
+  modules ++ "provide enum " ++ enumName ++ " {\n" ++ variants ++ "}\n"
+}
+
+let rec renderValues = (entries: List<List<String>>, path: List<String>) => {
+  let hs = heads(entries)
+  let inEtc = match (path) {
+    ["Etc"] => true,
+    _ => false,
+  }
+  let mut out = ""
+  let values = List.map(
+    h => valueName(spell(h, inEtc)),
+    List.filter(h => List.length(tailsOf(entries, h)) == 0, hs)
+  )
+  checkUnique("value tree " ++ List.join("/", path), values)
+  List.forEach(h => {
+    let ident = spell(h, inEtc)
+    let subs = tailsOf(entries, h)
+    if (List.length(subs) > 0) {
+      out = out
+        ++ "provide module "
+        ++ ident
+        ++ " {\n"
+        ++ renderValues(subs, List.append(path, [ident]))
+        ++ "}\n"
+    } else {
+      out = out
+        ++ "provide let "
+        ++ valueName(ident)
+        ++ " = Iana("
+        ++ ctorPath("Iana", List.append(path, [ident]))
+        ++ ")\n"
+    }
+  }, hs)
+  out
+}
+
+let rec leafPaths = (
+  entries: List<List<String>>,
+  path: List<String>,
+  names: List<String>,
+) => {
+  let hs = heads(entries)
+  let inEtc = match (path) {
+    ["Etc"] => true,
+    _ => false,
+  }
+  List.flatMap(h => {
+    let ident = spell(h, inEtc)
+    let subs = tailsOf(entries, h)
+    if (List.length(subs) > 0) {
+      leafPaths(subs, List.append(path, [ident]), List.append(names, [h]))
+    } else {
+      [(List.append(path, [ident]), List.join("/", List.append(names, [h])))]
+    }
+  }, hs)
+}
+
+provide let render = (zoneNames: List<String>) => {
+  let entries = List.map(
+    name => Array.toList(String.split("/", name)),
+    zoneNames
+  )
+  let leaves = leafPaths(entries, [], [])
+  let toName = List.join("", List.map(((path, name)) => {
+    "  " ++ ctorPath("Iana", path) ++ " => \"" ++ name ++ "\",\n"
+  }, leaves))
+  let fromName = List.join("", List.map(((path, name)) => {
+    "  \"" ++ name ++ "\" => Some(" ++ ctorPath("Iana", path) ++ "),\n"
+  }, leaves))
+  "provide module Iana {\n"
+    ++ renderEnum(entries, [], true)
+    ++ "}\n\n"
+    ++ "/**\n * A time zone: UTC, a fixed offset in minutes, or an IANA zone.\n */\n"
+    ++ "provide enum TimeZone {\n  Utc,\n  FixedOffset(Number),\n  Iana(Iana.Iana),\n}\n\n"
+    ++ "// Canonical IANA name for a zone.\n"
+    ++ "provide let ianaToName = (zone: Iana.Iana) => match (zone) {\n"
+    ++ toName
+    ++ "}\n\n"
+    ++ "// The zone for a canonical IANA name, spelled exactly.\n"
+    ++ "provide let ianaFromName = (name: String) => match (name) {\n"
+    ++ fromName
+    ++ "  _ => None,\n}\n\n"
+    ++ renderValues(entries, [])
+}

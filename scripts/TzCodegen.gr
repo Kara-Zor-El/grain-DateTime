@@ -1,0 +1,313 @@
+/**
+ * Reads libs/tzdata/*, expands the data, and writes libs/generated/TzTable.gr and
+ * the generated IANA enum block inside libs/TimeZone.gr
+ *
+ * The table is one bytes literal.
+ *
+ * Layout (little-endian), decoded by libs/TzDatabase.gr:
+ *   u32 zoneCount
+ *   u32 linkCount
+ *   u32[zoneCount] zoneOffset
+ *   u32[linkCount] linkOffset
+ *   zone records, then link records
+ * zone:
+ *   u16 nameLen, name utf-8,
+ *   u16 transitionCount,
+ *   transition: i64 epochSeconds, i32 offsetSeconds, u8 isDst, u8 abbrevLen, abbrev
+ *   u8 tailRuleCount
+ *   if tailRuleCount > 0:
+ *     i32 lastYear, i32 saveAtEndSeconds, i32 stdOffsetSeconds,
+ *     u8 formatLen, format,
+ *     rule: i32 fromYear, i32 toYear, u8 month, u8 onKind, u8 onDow, u8 onDay,
+ *           i32 atSeconds, u8 atKind, i32 saveSeconds, u8 isDst,
+ *           u8 letterLen, letter
+ * link:
+ *   u16 srcLen, src, u16 destLen, dest
+ *
+ * Every zone and link in the pinned database is written to the table.
+ */
+module TzCodegen
+
+from "@std/array" include Array
+from "@std/buffer" include Buffer
+from "@std/bytes" include Bytes
+from "@std/fs" include Fs
+from "@std/int32" include Int32
+from "@std/int64" include Int64
+from "@std/list" include List
+from "@std/number" include Number
+from "@std/path" include Path
+from "@std/string" include String
+from "@std/char" include Char
+from "@std/uint16" include Uint16
+from "@std/uint32" include Uint32
+from "@std/uint8" include Uint8
+from "@std/wasi/process" include Process
+from "./TzParse.gr" include TzParse
+from "./TzExpand.gr" include TzExpand
+from "./TzIana.gr" include TzIana
+from "../libs/TzRules.gr" include TzRules
+use TzExpand.{ type ZoneData, type Transition, type Tail }
+use TzRules.{ type Rule }
+
+let writeAscii = (s, buf) => {
+  String.forEachChar(c => {
+    if (!Char.Ascii.isValid(c)) fail "non-ascii tz string: " ++ s
+  }, s)
+  Buffer.addString(s, buf)
+}
+
+let encodeTail = (name, tail: Tail, raw) => {
+  let rules = tail.rules
+  let n = List.length(rules)
+  if (n > 255) fail "too many tail rules: " ++ name
+  if (
+    !Number.isInteger(tail.saveAtEnd)
+    || !Number.isInteger(tail.stdOffsetSeconds)
+  ) {
+    fail "fractional tail offset in " ++ name
+  }
+  let flen = String.length(tail.format)
+  if (flen > 255) fail "format too long: " ++ name
+  Buffer.addUint8(Uint8.fromNumber(n), raw)
+  Buffer.addInt32(Int32.fromNumber(tail.lastYear), raw)
+  Buffer.addInt32(Int32.fromNumber(tail.saveAtEnd), raw)
+  Buffer.addInt32(Int32.fromNumber(tail.stdOffsetSeconds), raw)
+  Buffer.addUint8(Uint8.fromNumber(flen), raw)
+  writeAscii(tail.format, raw)
+  List.forEach((rule: Rule) => {
+    let llen = String.length(rule.letter)
+    if (llen > 255) fail "letter too long: " ++ name
+    Buffer.addInt32(Int32.fromNumber(rule.fromYear), raw)
+    Buffer.addInt32(Int32.fromNumber(rule.toYear), raw)
+    Buffer.addUint8(Uint8.fromNumber(rule.month), raw)
+    Buffer.addUint8(Uint8.fromNumber(rule.onKind), raw)
+    Buffer.addUint8(Uint8.fromNumber(rule.onDow), raw)
+    Buffer.addUint8(Uint8.fromNumber(rule.onDay), raw)
+    Buffer.addInt32(Int32.fromNumber(rule.atSeconds), raw)
+    Buffer.addUint8(Uint8.fromNumber(rule.atKind), raw)
+    Buffer.addInt32(Int32.fromNumber(rule.saveSeconds), raw)
+    Buffer.addUint8(if (rule.isDst) 1us else 0us, raw)
+    Buffer.addUint8(Uint8.fromNumber(llen), raw)
+    writeAscii(rule.letter, raw)
+  }, rules)
+}
+
+let encodeZone = (z: ZoneData) => {
+  let raw = Buffer.make(64)
+  let nameLen = String.length(z.name)
+  if (nameLen > 65535) fail "zone name too long: " ++ z.name
+  Buffer.addUint16(Uint16.fromNumber(nameLen), raw)
+  writeAscii(z.name, raw)
+  let trs = z.transitions
+  if (List.length(trs) > 65535) fail "too many transitions: " ++ z.name
+  Buffer.addUint16(Uint16.fromNumber(List.length(trs)), raw)
+  List.forEach((tr: Transition) => {
+    if (!Number.isInteger(tr.epochSeconds)) {
+      fail "fractional epoch in " ++ z.name
+    }
+    if (!Number.isInteger(tr.offsetSeconds)) {
+      fail "fractional offset in " ++ z.name
+    }
+    let alen = String.length(tr.abbrev)
+    if (String.length(tr.abbrev) > 255) fail "abbrev too long: " ++ tr.abbrev
+    Buffer.addInt64(Int64.fromNumber(tr.epochSeconds), raw)
+    Buffer.addInt32(Int32.fromNumber(tr.offsetSeconds), raw)
+    Buffer.addUint8(if (tr.isDst) 1us else 0us, raw)
+    Buffer.addUint8(Uint8.fromNumber(alen), raw)
+    writeAscii(tr.abbrev, raw)
+  }, trs)
+  match (z.tail) {
+    None => Buffer.addUint8(0us, raw),
+    Some(tail) => encodeTail(z.name, tail, raw),
+  }
+  Buffer.toBytes(raw)
+}
+
+let encodeLink = ((src, dest)) => {
+  let raw = Buffer.make(64)
+  if (String.length(src) > 65535 || String.length(dest) > 65535) {
+    fail "link name too long: " ++ src
+  }
+  Buffer.addUint16(Uint16.fromNumber(String.length(src)), raw)
+  writeAscii(src, raw)
+  Buffer.addUint16(Uint16.fromNumber(String.length(dest)), raw)
+  writeAscii(dest, raw)
+  Buffer.toBytes(raw)
+}
+
+let offsets = (blobs, start) => {
+  let mut off = start
+  let mut out = []
+  List.forEach(blob => {
+    out = [off, ...out]
+    off += Bytes.length(blob)
+  }, blobs)
+  (List.reverse(out), off)
+}
+
+let hexDigits = "0123456789abcdef"
+
+let hexByte = n => {
+  let hi = Number.floor(n / 16)
+  let lo = n - hi * 16
+  "\\x"
+    ++ String.slice(hi, end=hi + 1, hexDigits)
+    ++ String.slice(lo, end=lo + 1, hexDigits)
+}
+
+let renderHex = bytes => {
+  let mut parts = []
+  let mut part = ""
+  let mut n = 0
+  let len = Bytes.length(bytes)
+  for (let mut i = 0; i < len; i += 1) {
+    part = part ++ hexByte(Uint8.toNumber(Bytes.getUint8(i, bytes)))
+    n += 1
+    if (n == 24) {
+      parts = [part, ...parts]
+      part = ""
+      n = 0
+    }
+  }
+  if (String.length(part) > 0) parts = [part, ...parts]
+  List.join("", List.reverse(parts))
+}
+
+let renderTable = (zones: List<ZoneData>, links: List<(String, String)>) => {
+  let zoneBlobs = List.map(encodeZone, zones)
+  let linkBlobs = List.map(encodeLink, links)
+  let zoneCount = List.length(zones)
+  let linkCount = List.length(links)
+  let header = 8 + 4 * (zoneCount + linkCount)
+  let (zoneOffs, afterZones) = offsets(zoneBlobs, header)
+  let (linkOffs, total) = offsets(linkBlobs, afterZones)
+  let raw = Buffer.make(total)
+  Buffer.addUint32(Uint32.fromNumber(zoneCount), raw)
+  Buffer.addUint32(Uint32.fromNumber(linkCount), raw)
+  List.forEach(off => Buffer.addUint32(Uint32.fromNumber(off), raw), zoneOffs)
+  List.forEach(off => Buffer.addUint32(Uint32.fromNumber(off), raw), linkOffs)
+  List.forEach(blob => Buffer.addBytes(blob, raw), zoneBlobs)
+  List.forEach(blob => Buffer.addBytes(blob, raw), linkBlobs)
+  let bytes = Buffer.toBytes(raw)
+  if (Bytes.length(bytes) != total) fail "packed length mismatch"
+  print("packed-bytes=" ++ toString(total))
+  "/**\n"
+    ++ " * GENERATED FILE - do not edit by hand.\n"
+    ++ " * Produced by `task codegen` (scripts/TzCodegen.gr).\n"
+    ++ " * "
+    ++ toString(zoneCount)
+    ++ " zones, "
+    ++ toString(linkCount)
+    ++ " links, "
+    ++ toString(total)
+    ++ " bytes.\n"
+    ++ " */\n"
+    ++ "module TzTable\n\n"
+    ++ "provide let bytes = b\""
+    ++ renderHex(bytes)
+    ++ "\"\n"
+}
+
+let defaultFiles = [
+  "africa",
+  "antarctica",
+  "asia",
+  "australasia",
+  "europe",
+  "northamerica",
+  "southamerica",
+  "etcetera",
+  "backward",
+]
+
+let readTzFile = (tzDir, name) => {
+  let path = Path.fromString(tzDir ++ "/" ++ name)
+  match (Fs.Utf8.readFile(path)) {
+    Ok(contents) => Ok(contents),
+    Err(_) => Err("missing " ++ name),
+  }
+}
+
+let beginMarker = "// BEGIN GENERATED: iana"
+let endMarker = "// END GENERATED: iana"
+
+let splice = (source: String, block: String) => {
+  match (
+    (String.indexOf(beginMarker, source), String.indexOf(endMarker, source))
+  ) {
+    (Some(b), Some(e)) => {
+      if (e < b) fail "generated markers are out of order"
+      let afterBegin = b + String.length(beginMarker)
+      // Keep the rest of the begin-marker line (a note for readers).
+      let lineEnd = match (
+        String.indexOf("\n", String.slice(afterBegin, source))
+      ) {
+        Some(n) => afterBegin + n + 1,
+        None => fail "begin marker has no newline",
+      }
+      String.slice(0, end=lineEnd, source) ++ block ++ String.slice(e, source)
+    },
+    _ => fail "libs/TimeZone.gr is missing the generated markers",
+  }
+}
+
+// Expected: <wasm> [tzDir] [tablePath] [timeZonePath]
+match (Process.argv()) {
+  Err(err) => print("argv error: " ++ toString(err)),
+  Ok(args) => {
+    let mut tzDir = "libs/tzdata"
+    let mut outPath = "libs/generated/TzTable.gr"
+    let mut timeZonePath = "libs/TimeZone.gr"
+    if (Array.length(args) >= 2) tzDir = args[1]
+    if (Array.length(args) >= 3) outPath = args[2]
+    if (Array.length(args) >= 4) timeZonePath = args[3]
+    print(
+      "tzdir=" ++ tzDir ++ " table=" ++ outPath ++ " timezone=" ++ timeZonePath
+    )
+
+    let mut reversed = []
+    List.forEach(name => {
+      match (readTzFile(tzDir, name)) {
+        Ok(contents) => {
+          print("parsed " ++ name)
+          let items = TzParse.parseFile(contents)
+          reversed = List.reduce((acc, item) => [item, ...acc], reversed, items)
+        },
+        Err(msg) => fail msg,
+      }
+    }, defaultFiles)
+    let allItems = List.reverse(reversed)
+
+    let (zones, links) = TzExpand.expand(allItems)
+    print(
+      "zones="
+        ++ toString(List.length(zones))
+        ++ " links="
+        ++ toString(List.length(links))
+    )
+    let source = renderTable(zones, links)
+    match (Fs.Utf8.writeFile(Path.fromString(outPath), source)) {
+      Ok(_) => print("wrote " ++ outPath),
+      Err(err) => fail "write failed: " ++ toString(err),
+    }
+
+    // Canonical zones become the nested IANA enum in libs/TimeZone.gr.
+    let names = List.map((z: TzExpand.ZoneData) => z.name, zones)
+    let block = TzIana.render(names)
+    match (Fs.Utf8.readFile(Path.fromString(timeZonePath))) {
+      Err(err) => fail "cannot read " ++ timeZonePath ++ ": " ++ toString(err),
+      Ok(current) => {
+        match (
+          Fs.Utf8.writeFile(
+            Path.fromString(timeZonePath),
+            splice(current, block)
+          )
+        ) {
+          Ok(_) => print("spliced " ++ timeZonePath),
+          Err(err) => fail "write failed: " ++ toString(err),
+        }
+      },
+    }
+  },
+}

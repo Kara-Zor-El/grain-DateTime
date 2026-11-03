@@ -1,0 +1,127 @@
+/**
+ * The table of civil UTC leap seconds.
+ *
+ * Civil UTC inserts or deletes a second so that UTC stays within 0.9 seconds
+ * of UT1. Instant stays a continuous POSIX timeline, and every day in that
+ * count is 86400 seconds. 
+ *
+ * The table is generated from `leap-seconds.list` for the same tz version as the
+ * timezone table. While it is unlikely that any leap seconds will be announced
+ * prior to May 20th, 2027 (the official end to being able to add leap seconds),
+ * it is still possible.
+ */
+module LeapSeconds
+
+from "@std/int64" include Int64
+from "@std/list" include List
+from "./DateTimeError.gr" include DateTimeError
+from "./Date.gr" include Date
+from "./Instant.gr" include Instant
+from "./Time.gr" include Time
+from "./generated/LeapTable.gr" include LeapTable
+
+/**
+ * One leap second. Date is the UTC day that ends in it. Delta is `+1`
+ * when that day ends in `23:59:60`, and `-1` when `23:59:59` is skipped.
+ */
+provide record Leap {
+  date: Date.Date,
+  delta: Number,
+}
+
+/**
+ * Every leap second since 1972, oldest first. The starting offset of 10
+ * seconds at 1972-01-01 is not a row.
+ */
+provide let table: List<Leap> = List.map(
+  ((year, month, day, delta)) => {
+    { date: { year, month, day }: Date.Date, delta }: Leap
+  },
+  LeapTable.rows
+)
+
+// 1972-01-01T00:00:00Z in whole seconds since the Unix epoch.
+let startSeconds = 63_072_000
+
+let sameDate = (a: Date.Date, b: Date.Date) => {
+  a.year == b.year && a.month == b.month && a.day == b.day
+}
+
+/**
+ * TAI−UTC in seconds at an instant on or after 1972-01-01T00:00:00Z.
+ * Before that the offset is not a whole number of seconds, so the result is
+ * OutOfRange. A leap second's new offset applies from the following UTC
+ * midnight, so at 23:59:59 the offset is still the one from before the leap.
+ * 
+ * @param instant: The instant
+ * @returns: The TAI−UTC offset in seconds or an error
+ */
+provide let taiMinusUtc = (instant: Instant.Instant) => {
+  let (seconds, _) = Time.floorDivRem(instant.epochNanos, Time.nanosPerSecond)
+  let seconds = Int64.toNumber(seconds)
+  if (seconds < startSeconds) {
+    Err(
+      DateTimeError.OutOfRange(
+        "TAI-UTC is only defined from 1972-01-01T00:00:00Z",
+      ),
+    )
+  } else {
+    Ok(
+      List.reduce(
+        (total, leap: Leap) => {
+          let effective = (Date.toEpochDay(leap.date) + 1) * 86_400
+          if (seconds >= effective) total + leap.delta else total
+        },
+        LeapTable.initialTaiMinusUtc,
+        table
+      ),
+    )
+  }
+}
+
+/**
+ * Whether this UTC date ends in an inserted 23:59:60.
+ * 
+ * @param date: The UTC date
+ * @returns: True if the date ends in an inserted 23:59:60, false otherwise
+ */
+provide let hasInsertion = (date: Date.Date) => {
+  List.some((leap: Leap) => sameDate(leap.date, date) && leap.delta > 0, table)
+}
+
+/**
+ * Whether this UTC date skips 23:59:59.
+ * 
+ * @param date: The UTC date
+ * @returns: True if the date skips 23:59:59, false otherwise
+ */
+provide let hasDeletion = (date: Date.Date) => {
+  List.some((leap: Leap) => sameDate(leap.date, date) && leap.delta < 0, table)
+}
+
+/**
+ * Number of leap seconds in the span from `start` to `end`.
+ *
+ * @param start: The instant the trip starts from
+ * @param end: The instant the trip lands on before the leap adjustment
+ * @returns: Number of leap seconds in the span
+ */
+provide let deltaBetween = (start: Instant.Instant, end: Instant.Instant) => {
+  use Int64.{ (<), (<=) }
+  let forward = start.epochNanos < end.epochNanos
+  let lo = if (forward) start.epochNanos else end.epochNanos
+  let hi = if (forward) end.epochNanos else start.epochNanos
+
+  // Sum the number of leap seconds in the span
+  let sum = List.reduce((total, leap: Leap) => {
+    // The new TAI−UTC offset starts at UTC midnight after the leap day.
+    let seconds = (Date.toEpochDay(leap.date) + 1) * 86_400
+    let at = Int64.(*)(Int64.fromNumber(seconds), 1_000_000_000L)
+    if (lo < at && at <= hi) {
+      total + leap.delta
+    } else {
+      total
+    }
+  }, 0, table)
+  return if (forward) sum else 0 - sum
+}

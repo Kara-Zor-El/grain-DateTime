@@ -1,0 +1,540 @@
+/**
+ * ISO-8601 scanning and printing primitives.
+ *
+ * This module reads digits, dates, times, offsets, and bracket annotations
+ * out of a string to plain numbers to allow parsing and formatting of
+ * dates, times, and datetimes.
+ */
+module Iso
+
+from "@std/array" include Array
+from "@std/char" include Char
+from "@std/int64" include Int64
+from "@std/number" include Number
+from "@std/string" include String
+from "./DateTimeError.gr" include DateTimeError
+
+provide let nanosPerSecond = 1_000_000_000L
+provide let nanosPerMinute = Int64.(*)(60L, nanosPerSecond)
+provide let nanosPerHour = Int64.(*)(60L, nanosPerMinute)
+provide let nanosPerDay = Int64.(*)(24L, nanosPerHour)
+
+provide let toNanos = (hour, minute, second, nanosecond) => {
+  use Int64.{ (+), (*) }
+  Int64.fromNumber(hour) * nanosPerHour
+    + Int64.fromNumber(minute) * nanosPerMinute
+    + Int64.fromNumber(second) * nanosPerSecond
+    + Int64.fromNumber(nanosecond)
+}
+
+/**
+ * The zone a string names, before it is looked up. `NamedZone` holds the
+ * name as written.
+ */
+provide enum ZoneAnn {
+  NoZone,
+  FixedZone(Number),
+  NamedZone(String),
+}
+
+provide record ParsedOffset {
+  isZ: Bool,
+  minutes: Number,
+  subminute: Bool,
+  hasSeconds: Bool,
+  nanos: Int64,
+  at: Number,
+}
+
+provide let padUnsigned = (n, width) => {
+  let out = toString(Number.abs(Number.trunc(n)))
+  let len = String.length(out)
+  if (len >= width) {
+    out
+  } else {
+    String.repeat(width - len, "0") ++ out
+  }
+}
+
+provide let pad2 = n => padUnsigned(n, 2)
+
+provide let pad4 = n => {
+  let n = Number.trunc(n)
+  let prefix = if (n >= 1000 || n <= -1000) {
+    ""
+  } else if (n >= 100) {
+    "0"
+  } else if (n >= 10) {
+    "00"
+  } else if (n >= 0) {
+    "000"
+  } else if (n <= -100) {
+    "-0"
+  } else if (n <= -10) {
+    "-00"
+  } else {
+    "-000"
+  }
+  prefix ++ toString(Number.abs(n))
+}
+
+provide let padNano = nanos => padUnsigned(nanos, 9)
+
+provide let fractionDigits = (nanos, digits) => {
+  let shifted = Number.trunc(nanos) / (10 ** (9 - digits))
+  padUnsigned(shifted, digits)
+}
+
+/**
+ * `±HH:MM`, including `+00:00`.
+ *
+ * @param offsetMinutes: The offset in minutes
+ * @returns The numeric offset string
+ */
+provide let numericOffsetString = offsetMinutes => {
+  let sign = if (offsetMinutes < 0) "-" else "+"
+  let absMinutes = Number.abs(offsetMinutes)
+  let hour = Number.floor(absMinutes / 60)
+  let minute = absMinutes % 60
+  sign ++ pad2(hour) ++ ":" ++ pad2(minute)
+}
+
+/**
+ * `Z` for zero, otherwise `±HH:MM`.
+ * 
+ * @param offsetMinutes: The offset in minutes
+ * @returns The offset string
+ */
+provide let offsetString = offsetMinutes => {
+  if (offsetMinutes == 0) "Z" else numericOffsetString(offsetMinutes)
+}
+
+provide let readDigits = (raw, i, n) => {
+  let len = String.length(raw)
+  if (n <= 0 || i + n > len) {
+    Err(DateTimeError.Parse("Expected digits"))
+  } else {
+    let part = String.slice(i, end=i + n, raw)
+    match (Number.parseInt(part, 10)) {
+      Ok(value) => Ok((value, i + n)),
+      Err(_) => Err(DateTimeError.Parse("Expected digits")),
+    }
+  }
+}
+
+// TODO: Allow longer than 6 digits for year
+let readYear = (raw, chars, len, i) => {
+  if (i >= len) {
+    Err(DateTimeError.Parse("Expected year"))
+  } else if (chars[i] == '+' || chars[i] == '-') {
+    match (readDigits(raw, i + 1, 6)) {
+      Err(err) => Err(err),
+      Ok((value, next)) => {
+        if (chars[i] == '-' && value == 0) {
+          Err(DateTimeError.Parse("Invalid extended year"))
+        } else if (chars[i] == '-') {
+          Ok((0 - value, next))
+        } else {
+          Ok((value, next))
+        }
+      },
+    }
+  } else {
+    readDigits(raw, i, 4)
+  }
+}
+
+let readMonthDay = (raw, chars, len, i) => {
+  if (i >= len) {
+    Err(DateTimeError.Parse("Expected month and day"))
+  } else if (chars[i] == '-') {
+    if (i + 6 > len || chars[i + 3] != '-') {
+      Err(DateTimeError.Parse("Invalid date separators"))
+    } else {
+      match ((readDigits(raw, i + 1, 2), readDigits(raw, i + 4, 2))) {
+        (Ok((month, _)), Ok((day, next))) => Ok((month, day, next)),
+        _ => Err(DateTimeError.Parse("Invalid date digits")),
+      }
+    }
+  } else {
+    match (readDigits(raw, i, 2)) {
+      Err(err) => Err(err),
+      Ok((month, j)) => {
+        match (readDigits(raw, j, 2)) {
+          Ok((day, next)) => Ok((month, day, next)),
+          Err(err) => Err(err),
+        }
+      },
+    }
+  }
+}
+
+/**
+ * Read `YYYY-MM-DD` or `YYYYMMDD`, with an optional signed six-digit year.
+ * Returns `(year, month, day, next)` without checking that the day exists.
+ */
+provide let readDate = (raw, chars, len, i) => {
+  match (readYear(raw, chars, len, i)) {
+    Err(err) => Err(err),
+    Ok((year, j)) => {
+      match (readMonthDay(raw, chars, len, j)) {
+        Err(err) => Err(err),
+        Ok((month, day, next)) => Ok((year, month, day, next)),
+      }
+    },
+  }
+}
+
+let readFraction = (raw, chars, len, i) => {
+  if (i < len && (chars[i] == '.' || chars[i] == ',')) {
+    let start = i + 1
+    let mut j = start
+    while (j < len && Char.Ascii.isDigit(chars[j])) {
+      j += 1
+    }
+    let flen = j - start
+    if (flen == 0) {
+      Err(DateTimeError.Parse("Invalid fractional seconds"))
+    } else if (flen > 9) {
+      Err(DateTimeError.Parse("Fractional seconds exceed nanoseconds"))
+    } else {
+      match (Number.parseInt(String.slice(start, end=j, raw), 10)) {
+        Ok(digits) => Ok((digits * (10 ** (9 - flen)), j)),
+        Err(_) => Err(DateTimeError.Parse("Invalid fractional seconds")),
+      }
+    }
+  } else {
+    Ok((0, i))
+  }
+}
+
+provide let isOffsetStart = (chars, len, i) => {
+  i < len
+    && (
+      chars[i] == '+'
+      || chars[i] == '-'
+      || chars[i] == 'Z'
+      || chars[i] == 'z'
+    )
+}
+
+let timeStops = (chars, len, i) =>
+  i >= len || chars[i] == '[' || isOffsetStart(chars, len, i)
+
+let finishTime = (hour, minute, second, nanosecond, next) => {
+  if (hour > 23) {
+    Err(DateTimeError.Parse("Hour out of range"))
+  } else if (minute > 59) {
+    Err(DateTimeError.Parse("Minute out of range"))
+  } else if (second > 60) {
+    Err(DateTimeError.Parse("Second out of range"))
+  } else {
+    Ok((hour, minute, second, nanosecond, next))
+  }
+}
+
+let readMinuteSecond = (raw, chars, len, at, extended, digitError, bareFraction) => {
+  let readTwoDigits = i => {
+    match (readDigits(raw, i, 2)) {
+      Err(_) => Err(DateTimeError.Parse(digitError)),
+      Ok(pair) => Ok(pair),
+    }
+  }
+  let minuteAt = if (extended) at + 1 else at
+  match (readTwoDigits(minuteAt)) {
+    Err(err) => Err(err),
+    Ok((minute, k)) => {
+      let hasSecond = if (extended) {
+        k < len && chars[k] == ':'
+      } else {
+        k < len && Char.Ascii.isDigit(chars[k])
+      }
+      if (hasSecond) {
+        let secondAt = if (extended) k + 1 else k
+        match (readTwoDigits(secondAt)) {
+          Err(err) => Err(err),
+          Ok((second, s)) => {
+            match (readFraction(raw, chars, len, s)) {
+              Err(err) => Err(err),
+              Ok((frac, next)) => Ok((minute, second, frac, true, next)),
+            }
+          },
+        }
+      } else if (k < len && (chars[k] == '.' || chars[k] == ',')) {
+        Err(DateTimeError.Parse(bareFraction))
+      } else {
+        Ok((minute, 0, 0, false, k))
+      }
+    },
+  }
+}
+
+/**
+ * Read a time of day
+ * 
+ * @param raw: The raw string to read from
+ * @param chars: The characters to read from
+ * @param len: The length of the characters
+ * @param i: The index to start reading from
+ * @param basicOk: Whether to allow basic time format (HHMMSS)
+ * @returns `Ok(hour, minute, second, nanosecond, next)` on success or `Err(err)` on error
+ */
+provide let readTime = (raw, chars, len, i, basicOk) => {
+  match (readDigits(raw, i, 2)) {
+    Err(err) => Err(err),
+    Ok((hour, j)) => {
+      if (timeStops(chars, len, j)) {
+        finishTime(hour, 0, 0, 0, j)
+      } else if (chars[j] == ':' || Char.Ascii.isDigit(chars[j])) {
+        if (chars[j] != ':' && !basicOk) {
+          Err(DateTimeError.Parse("Time is ambiguous"))
+        } else {
+          match (
+            readMinuteSecond(
+              raw,
+              chars,
+              len,
+              j,
+              chars[j] == ':',
+              "Expected digits",
+              "Fractional time requires seconds"
+            )
+          ) {
+            Err(err) => Err(err),
+            Ok((minute, second, nanos, _, next)) =>
+              finishTime(hour, minute, second, nanos, next),
+          }
+        }
+      } else {
+        Err(DateTimeError.Parse("Invalid time format"))
+      }
+    },
+  }
+}
+
+let offsetNanosOf = (sign, hour, minute, second, frac) => {
+  use Int64.{ (-) }
+  let mag = toNanos(hour, minute, second, frac)
+  if (sign < 0) 0L - mag else mag
+}
+
+let packOffset = (sign, hour, minute, second, frac, hasSeconds, at) => {
+  if (hour > 23 || minute > 59 || second > 59) {
+    Err(DateTimeError.Parse("Timezone offset component out of range"))
+  } else {
+    Ok(
+      {
+        isZ: false,
+        minutes: sign * (hour * 60 + minute),
+        subminute: second != 0 || frac != 0,
+        hasSeconds,
+        nanos: offsetNanosOf(sign, hour, minute, second, frac),
+        at,
+      },
+    )
+  }
+}
+
+/**
+ * Read `Z`, `z`, `±HH`, `±HHMM`, `±HH:MM`, `±HHMMSS`, or `±HH:MM:SS`.
+ * 
+ * @param raw: The raw string to read from
+ * @param chars: The characters to read from
+ * @param len: The length of the characters
+ * @param i: The index to start reading from
+ * @returns `Ok(ParsedOffset)` on success or `Err(err)` on error
+ */
+provide let readOffset = (raw, chars, len, i) => {
+  if (i >= len) {
+    Err(DateTimeError.Parse("Expected timezone offset"))
+  } else if (chars[i] == 'Z' || chars[i] == 'z') {
+    Ok(
+      {
+        isZ: true,
+        minutes: 0,
+        subminute: false,
+        hasSeconds: false,
+        nanos: 0L,
+        at: i + 1,
+      },
+    )
+  } else if (chars[i] == '+' || chars[i] == '-') {
+    let sign = if (chars[i] == '-') -1 else 1
+    match (readDigits(raw, i + 1, 2)) {
+      Err(_) => Err(DateTimeError.Parse("Invalid timezone offset")),
+      Ok((hour, j)) => {
+        if (j >= len || chars[j] == '[') {
+          packOffset(sign, hour, 0, 0, 0, false, j)
+        } else if (chars[j] == ':' || Char.Ascii.isDigit(chars[j])) {
+          match (
+            readMinuteSecond(
+              raw,
+              chars,
+              len,
+              j,
+              chars[j] == ':',
+              "Invalid timezone offset",
+              "Invalid timezone offset"
+            )
+          ) {
+            Err(err) => Err(err),
+            Ok((minute, second, frac, hasSeconds, next)) =>
+              packOffset(sign, hour, minute, second, frac, hasSeconds, next),
+          }
+        } else {
+          Err(DateTimeError.Parse("Invalid timezone offset"))
+        }
+      },
+    }
+  } else {
+    Err(DateTimeError.Parse("Expected timezone offset"))
+  }
+}
+
+let readBracket = (raw, chars, len, i) => {
+  if (i >= len || chars[i] != '[') {
+    Err(DateTimeError.Parse("Expected time zone annotation"))
+  } else {
+    let mut j = i + 1
+    while (j < len && chars[j] != ']') {
+      j += 1
+    }
+    if (j >= len || j == i + 1) {
+      Err(DateTimeError.Parse("Invalid time zone annotation"))
+    } else {
+      Ok((String.slice(i + 1, end=j, raw), j + 1))
+    }
+  }
+}
+
+provide let isIsoCalendar = inner =>
+  String.toAsciiLowercase(inner) == "u-ca=iso8601"
+
+/**
+ * Skip bracket annotations that are not zones. Only `[u-ca=iso8601]` is allowed.
+ * 
+ * TODO: Add support for other calendars when we eventually add other calendars
+ */
+let rec skipCalendarAnnotations = (raw, chars, len, i) => {
+  if (i < len && chars[i] == '[') {
+    match (readBracket(raw, chars, len, i)) {
+      Err(err) => Err(err),
+      Ok((inner, next)) => {
+        if (isIsoCalendar(inner)) {
+          skipCalendarAnnotations(raw, chars, len, next)
+        } else {
+          Err(DateTimeError.Parse("Only the ISO calendar is supported"))
+        }
+      },
+    }
+  } else {
+    Ok(i)
+  }
+}
+
+let parseZoneInner = inner => {
+  let name = if (String.startsWith("!", inner))
+    String.slice(1, inner)
+  else
+    inner
+  if (String.length(name) == 0) {
+    Err(DateTimeError.Parse("Empty time zone annotation"))
+  } else if (String.startsWith("+", name) || String.startsWith("-", name)) {
+    let zchars = String.explode(name)
+    let zlen = Array.length(zchars)
+    match (readOffset(name, zchars, zlen, 0)) {
+      Err(err) => Err(err),
+      Ok(off) => {
+        if (off.isZ || off.hasSeconds || off.subminute || off.at != zlen) {
+          Err(DateTimeError.Parse("Time zone offset must be minute precision"))
+        } else {
+          Ok(FixedZone(off.minutes))
+        }
+      },
+    }
+  } else {
+    Ok(NamedZone(name))
+  }
+}
+
+/**
+ * Read an optional zone annotation at `at`, then an optional ISO calendar
+ * annotation.
+ * 
+ * @param raw: The raw string to read from
+ * @param chars: The characters to read from
+ * @param len: The length of the characters
+ * @param at: The index to start reading from
+ * @returns `Ok(zone, next)` on success or `Err(err)` on error
+ * 
+ * Returns `NoZone` when `at` is not a bracket.
+ */
+provide let readZoneAnnotation = (raw, chars, len, at) => {
+  if (at >= len || chars[at] != '[') {
+    Ok((NoZone, at))
+  } else {
+    match (readBracket(raw, chars, len, at)) {
+      Err(err) => Err(err),
+      Ok((inner, next)) => {
+        let zone = if (isIsoCalendar(inner))
+          Ok(NoZone)
+        else
+          parseZoneInner(inner)
+        match (zone) {
+          Err(err) => Err(err),
+          Ok(ann) => {
+            match (skipCalendarAnnotations(raw, chars, len, next)) {
+              Err(err) => Err(err),
+              Ok(end) => Ok((ann, end)),
+            }
+          },
+        }
+      },
+    }
+  }
+}
+
+/**
+ * Require that the end index is the length of the string.
+ * 
+ * @param end: The end index
+ * @param len: The length of the string
+ * @returns `Ok(void)` on success or `Err(err)` on error
+ */
+provide let requireEnd = (end, len) => {
+  if (end == len)
+    Ok(void)
+  else
+    Err(DateTimeError.Parse("Unexpected trailing characters"))
+}
+
+provide let isDateTimeSeparator = (chars, len, i) => {
+  i < len && (chars[i] == 'T' || chars[i] == 't' || chars[i] == ' ')
+}
+
+/**
+ * Read a date, a datetime separator, and a time, from the start of `raw`.
+ * The separator makes the basic time form unambiguous, so it is allowed.
+ * 
+ * @param raw: The raw string to read from
+ * @param chars: The characters to read from
+ * @param len: The length of the characters
+ * @param separatorError: The error message to return if the separator is not found
+ * @returns `Ok(year, month, day, hour, minute, second, nanosecond, next)` on success or `Err(err)` on error
+ */
+provide let readDateTime = (raw, chars, len, separatorError) => {
+  match (readDate(raw, chars, len, 0)) {
+    Err(err) => Err(err),
+    Ok((year, month, day, j)) => {
+      if (!isDateTimeSeparator(chars, len, j)) {
+        Err(DateTimeError.Parse(separatorError))
+      } else {
+        match (readTime(raw, chars, len, j + 1, true)) {
+          Err(err) => Err(err),
+          Ok((hour, minute, second, nanosecond, next)) =>
+            Ok((year, month, day, hour, minute, second, nanosecond, next)),
+        }
+      }
+    },
+  }
+}

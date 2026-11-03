@@ -1,0 +1,779 @@
+module DateTimeTest
+
+from "../libs/DateTime.gr" include DateTime
+from "../libs/DateTimeError.gr" include DateTimeError
+from "../libs/Date.gr" include Date
+from "../libs/Time.gr" include Time
+from "../libs/Instant.gr" include Instant
+from "../libs/Interval.gr" include Interval
+from "../libs/TimeZone.gr" include TimeZone
+from "../libs/Duration.gr" include Duration
+from "../libs/Period.gr" include Period
+from "../libs/Span.gr" include Span
+from "../libs/LeapSeconds.gr" include LeapSeconds
+from "@std/int64" include Int64
+from "@std/list" include List
+from "@std/result" include Result
+from "@std/number" include Number
+
+// Fail with a readable message instead of a bare assert.
+let ok = (label, cond) => {
+  if (!cond) print("FAILED: " ++ label)
+  assert cond
+}
+
+let dtString = result => match (result) {
+  Ok(dt) => DateTime.toString(dt),
+  Err(_) => "<error>",
+}
+
+// --- Date ---
+
+match (Date.make(1970, 1, 1)) {
+  Ok(d) => {
+    ok("epoch day", Date.toEpochDay(d) == 0)
+    ok("date string", Date.toString(d) == "1970-01-01")
+  },
+  Err(_) => assert false,
+}
+
+ok("leap day 2000", Result.isOk(Date.make(2000, 2, 29)))
+ok("no leap day 1900", Result.isErr(Date.make(1900, 2, 29)))
+ok("year range low", Result.isErr(Date.make(-1_000_000, 1, 1)))
+ok("year range high", Result.isOk(Date.make(999_999, 12, 31)))
+ok(
+  "constrain month",
+  match (Date.make(2024, 13, 1, overflow=Date.Constrain)) {
+    Ok(d) => d.month == 12,
+    Err(_) => false,
+  }
+)
+
+match (Date.make(2024, 6, 15)) {
+  Ok(d) => {
+    ok("weekday", Date.Weekday.toNumber(Date.weekday(d)) == 6)
+    let iso = Date.isoWeek(d)
+    ok("iso week", iso.year == 2024 && iso.week == 24)
+    ok("iso day", Date.Weekday.toNumber(iso.day) == 6)
+    ok("day of year", Date.dayOfYear(d) == 167)
+    ok("days in month", Date.daysInMonth(d) == 30)
+    ok("days in year", Date.daysInYear(d) == 366)
+    ok("is leap", Date.isLeapYear(d))
+  },
+  Err(_) => assert false,
+}
+
+match (Date.fromIsoWeek(2024, 1)) {
+  Ok(d) => ok("iso week 1 monday", Date.toString(d) == "2024-01-01"),
+  Err(_) => assert false,
+}
+
+match (Date.fromEpochDay(0)) {
+  Ok(d) => ok("from epoch day", Date.toString(d) == "1970-01-01"),
+  Err(_) => assert false,
+}
+
+ok("epoch day out of range", Result.isErr(Date.fromEpochDay(1_000_000_000)))
+ok("weekday round trip", Result.isErr(Date.Weekday.fromNumber(8)))
+
+// Period: add one month to the 31st clamps.
+match ((Date.make(2024, 1, 31), Period.make(months=1))) {
+  (Ok(date), Ok(period)) => {
+    let next = Date.(+)(date, period)
+    ok("clamped to 29", next.month == 2 && next.day == 29)
+  },
+  _ => assert false,
+}
+
+// Order and equality.
+match ((Date.make(2024, 1, 1), Date.make(2024, 1, 2))) {
+  (Ok(a), Ok(b)) => {
+    ok("date compare", Date.compare(a, b) == -1)
+    use Date.{ (<), (==) }
+    ok("date <", a < b)
+    ok("date ==", a == a)
+  },
+  _ => assert false,
+}
+
+// --- Time ---
+
+ok("time hour 24", Result.isErr(Time.make(24, 0)))
+ok("time second 60 rejected", Result.isErr(Time.make(23, 59, second=60)))
+ok("time second 61 rejected", Result.isErr(Time.make(12, 0, second=61)))
+ok("time parse clamps second 60", match (Time.parse("23:59:60.5")) {
+  Ok(t) => t.second == 59 && t.nanosecond == 500_000_000,
+  Err(_) => false,
+})
+match (Time.make(25, 61, overflow=Date.Constrain)) {
+  Ok(t) => ok("time constrain", t.hour == 23 && t.minute == 59),
+  Err(_) => assert false,
+}
+match (Time.make(9, 30, second=5, nanosecond=123_456_789)) {
+  Ok(t) => {
+    ok("time string", Time.toString(t) == "09:30:05.123456789")
+    ok("nano of day", Time.toNanoOfDay(t) == 34_205_123_456_789L)
+    match (Time.fromNanoOfDay(Time.toNanoOfDay(t))) {
+      Ok(back) => ok("nano round trip", Time.compare(t, back) == 0),
+      Err(_) => assert false,
+    }
+  },
+  Err(_) => assert false,
+}
+ok("nano of day high", Result.isErr(Time.fromNanoOfDay(86_400_000_000_000L)))
+
+// --- Instant ---
+
+match (Instant.fromUnixSeconds(0)) {
+  Ok(i) => {
+    ok("unix nanos", Instant.toUnixNanos(i) == 0L)
+    ok("instant string", Instant.toString(i) == "1970-01-01T00:00:00Z")
+  },
+  Err(_) => assert false,
+}
+
+match (Instant.parse("1970-01-01T00:00:00+05")) {
+  Ok(i) => ok("instant +05", i.epochNanos == -18_000_000_000_000L),
+  Err(_) => assert false,
+}
+match (Instant.parse("1970-01-01T00:00:00-0500")) {
+  Ok(i) => ok("instant -0500", i.epochNanos == 18_000_000_000_000L),
+  Err(_) => assert false,
+}
+match (Instant.parse("1970-01-01T00:00:00+05:30:01")) {
+  Ok(i) => ok("instant sub-minute", i.epochNanos == -19_801_000_000_000L),
+  Err(_) => assert false,
+}
+ok("instant needs offset", Result.isErr(Instant.parse("1970-01-01T00:00:00")))
+ok("instant far future", Result.isErr(Instant.parse("9999-01-01T00:00:00Z")))
+
+// --- TimeZone: enum, value tree, strings ---
+
+ok("fixed range", Result.isErr(TimeZone.fixed(1440)))
+ok("offset(-5)", TimeZone.offset(-5) == Ok(TimeZone.FixedOffset(-300)))
+ok(
+  "offset(-3, -30)",
+  TimeZone.offset(-3, minutes=-30) == Ok(TimeZone.FixedOffset(-210))
+)
+ok("offset mixed sign", Result.isErr(TimeZone.offset(-3, minutes=30)))
+
+ok(
+  "value tree equals enum",
+  TimeZone.America.toronto
+    == TimeZone.Iana(TimeZone.Iana.America(TimeZone.Iana.America.Toronto))
+)
+ok(
+  "three levels",
+  TimeZone.America.Argentina.buenosAires
+    == TimeZone.Iana(
+      TimeZone.Iana.America(
+        TimeZone.Iana.America.Argentina(
+          TimeZone.Iana.America.Argentina.BuenosAires,
+        ),
+      ),
+    )
+)
+ok(
+  "etc spelling",
+  TimeZone.Etc.gmtPlus5
+    == TimeZone.Iana(TimeZone.Iana.Etc(TimeZone.Iana.Etc.GmtPlus5))
+)
+ok("single component", TimeZone.cst6cdt == TimeZone.Iana(TimeZone.Iana.CST6CDT))
+
+ok(
+  "iana canonical",
+  TimeZone.iana("America/Toronto") == Ok(TimeZone.America.toronto)
+)
+ok(
+  "iana casing",
+  TimeZone.iana("america/toronto") == Ok(TimeZone.America.toronto)
+)
+ok("iana link", TimeZone.iana("US/Eastern") == Ok(TimeZone.America.newYork))
+ok(
+  "iana link to group",
+  TimeZone.iana("America/Buenos_Aires")
+    == Ok(TimeZone.America.Argentina.buenosAires)
+)
+ok("iana unknown", match (TimeZone.iana("Mars/Olympus")) {
+  Err(DateTimeError.UnsupportedZone(_)) => true,
+  _ => false,
+})
+ok("iana abbreviation is not a zone", Result.isErr(TimeZone.iana("XYZ")))
+
+ok("toString utc", TimeZone.toString(TimeZone.Utc) == "Z")
+ok("toString fixed", TimeZone.toString(TimeZone.FixedOffset(-240)) == "-04:00")
+ok(
+  "toString fixed zero",
+  TimeZone.toString(TimeZone.FixedOffset(0)) == "+00:00"
+)
+ok(
+  "toString iana",
+  TimeZone.toString(TimeZone.America.toronto) == "America/Toronto"
+)
+ok("link prints canonical", match (TimeZone.iana("Europe/Amsterdam")) {
+  Ok(z) => TimeZone.toString(z) == "Europe/Brussels",
+  Err(_) => false,
+})
+ok("parse Z", TimeZone.parse("Z") == Ok(TimeZone.Utc))
+ok("parse offset", TimeZone.parse("+05:30") == Ok(TimeZone.FixedOffset(330)))
+ok(
+  "parse offset short",
+  TimeZone.parse("+0530") == Ok(TimeZone.FixedOffset(330))
+)
+ok("parse hour only", TimeZone.parse("-05") == Ok(TimeZone.FixedOffset(-300)))
+ok("parse name", TimeZone.parse("Asia/Kolkata") == Ok(TimeZone.Asia.kolkata))
+
+ok(
+  "compare order",
+  TimeZone.compare(TimeZone.Utc, TimeZone.FixedOffset(0)) == -1
+    && Number.sign(
+      TimeZone.compare(TimeZone.FixedOffset(60), TimeZone.America.toronto)
+    )
+      == -1
+    && Number.sign(
+      TimeZone.compare(TimeZone.America.newYork, TimeZone.America.toronto)
+    )
+      == -1
+)
+ok(
+  "utc variants differ",
+  !TimeZone.(==)(TimeZone.Utc, TimeZone.FixedOffset(0))
+    && !TimeZone.(==)(TimeZone.Utc, TimeZone.Etc.utc)
+)
+
+// An exhaustive-by-area match on the nested enum.
+let describe = (zone: TimeZone.TimeZone) => match (zone) {
+  TimeZone.Utc => "utc",
+  TimeZone.FixedOffset(minutes) => toString(minutes),
+  TimeZone.Iana(TimeZone.Iana.America(TimeZone.Iana.America.Toronto)) =>
+    "toronto",
+  TimeZone.Iana(TimeZone.Iana.America(_)) => "elsewhere in america",
+  TimeZone.Iana(_) => "some other area",
+}
+ok("match toronto", describe(TimeZone.America.toronto) == "toronto")
+ok(
+  "match america",
+  describe(TimeZone.America.newYork) == "elsewhere in america"
+)
+ok("match other", describe(TimeZone.Europe.paris) == "some other area")
+ok("match fixed", describe(TimeZone.FixedOffset(60)) == "60")
+
+// --- DateTime: unzoned ---
+
+match (DateTime.of(2024, 6, 15, 9, 30)) {
+  Ok(dt) => {
+    ok("unzoned has no zone", dt.zone == None && dt.instant == None)
+    ok("unzoned string", DateTime.toString(dt) == "2024-06-15T09:30:00")
+    ok("unzoned no instant", Result.isErr(DateTime.toInstant(dt)))
+    ok("unzoned offset", DateTime.offsetMinutes(dt) == None)
+    ok("unzoned abbreviation", DateTime.abbreviation(dt) == None)
+  },
+  Err(_) => assert false,
+}
+
+// --- DateTime: zoned ---
+
+let toronto = TimeZone.America.toronto
+
+match (DateTime.of(2024, 6, 15, 9, 30, zone=Some(toronto))) {
+  Ok(dt) => {
+    ok("zoned has instant", dt.instant != None)
+    ok(
+      "zoned string",
+      DateTime.toString(dt) == "2024-06-15T09:30:00-04:00[America/Toronto]"
+    )
+    ok("zoned offset", DateTime.offsetMinutes(dt) == Some(-240))
+    ok("zoned abbreviation", DateTime.abbreviation(dt) == Some("EDT"))
+    match (DateTime.toInstant(dt)) {
+      Ok(i) => {
+        ok("zoned epoch", i.epochNanos == 1_718_458_200_000_000_000L)
+        match (DateTime.fromInstant(i, toronto)) {
+          Ok(back) =>
+            ok("fromInstant reproduces", DateTime.compare(dt, back) == 0),
+          Err(_) => assert false,
+        }
+      },
+      Err(_) => assert false,
+    }
+    match (DateTime.parse(DateTime.toString(dt))) {
+      Ok(back) => ok("toString round trips", DateTime.compare(dt, back) == 0),
+      Err(_) => assert false,
+    }
+  },
+  Err(_) => assert false,
+}
+
+// Zone invariant: the same instant in another zone.
+match (DateTime.of(2024, 1, 1, 12, 0, zone=Some(TimeZone.Utc))) {
+  Ok(utc) => {
+    match (DateTime.withZoneSameInstant(utc, TimeZone.Asia.kolkata)) {
+      Ok(india) => {
+        ok(
+          "same instant hour",
+          india.time.hour == 17 && india.time.minute == 30
+        )
+        ok("same instant kept", india.instant == utc.instant)
+      },
+      Err(_) => assert false,
+    }
+    match (DateTime.withZone(utc, TimeZone.Asia.kolkata)) {
+      Ok(india) => ok("with zone keeps local", india.time.hour == 12),
+      Err(_) => assert false,
+    }
+    ok("withoutZone", DateTime.withoutZone(utc).zone == None)
+  },
+  Err(_) => assert false,
+}
+match (DateTime.of(2024, 1, 1, 12, 0)) {
+  Ok(plain) =>
+    ok(
+      "same instant needs zone",
+      match (DateTime.withZoneSameInstant(plain, toronto)) {
+        Err(DateTimeError.ZoneRequired(_)) => true,
+        _ => false,
+      }
+    ),
+  Err(_) => assert false,
+}
+
+// Disambiguation. Fall back: 2024-11-03T01:30 happens twice in New York.
+let newYork = TimeZone.America.newYork
+let overlap = d =>
+  DateTime.of(2024, 11, 3, 1, 30, zone=Some(newYork), disambiguation=d)
+ok("overlap compatible is EDT", match (overlap(DateTime.Compatible)) {
+  Ok(dt) => DateTime.offsetMinutes(dt) == Some(-240),
+  Err(_) => false,
+})
+ok("overlap later is EST", match (overlap(DateTime.Later)) {
+  Ok(dt) => DateTime.offsetMinutes(dt) == Some(-300),
+  Err(_) => false,
+})
+ok("overlap reject", match (overlap(DateTime.Reject)) {
+  Err(DateTimeError.Ambiguous(_)) => true,
+  _ => false,
+})
+// Spring forward: 02:30 does not happen on 2024-03-10.
+let gap = d =>
+  DateTime.of(2024, 3, 10, 2, 30, zone=Some(newYork), disambiguation=d)
+ok(
+  "gap compatible shifts forward",
+  dtString(gap(DateTime.Compatible))
+    == "2024-03-10T03:30:00-04:00[America/New_York]"
+)
+ok(
+  "gap earlier shifts back",
+  dtString(gap(DateTime.Earlier))
+    == "2024-03-10T01:30:00-05:00[America/New_York]"
+)
+ok("gap reject", match (gap(DateTime.Reject)) {
+  Err(DateTimeError.Skipped(_)) => true,
+  _ => false,
+})
+// An unzoned 02:30 is a valid local time.
+ok("unzoned gap time is fine", Result.isOk(DateTime.of(2024, 3, 10, 2, 30)))
+
+// The doc's worked numbers: a period is a calendar length, a duration is exact.
+match (DateTime.of(2024, 3, 10, 1, 30, zone=Some(newYork))) {
+  Ok(dt) => {
+    match ((Period.make(days=1), Duration.make(hours=24))) {
+      (Ok(day), Ok(hours24)) => {
+        ok(
+          "add 1 day period",
+          dtString(DateTime.addPeriod(dt, day))
+            == "2024-03-11T01:30:00-04:00[America/New_York]"
+        )
+        ok(
+          "add 24 hour duration",
+          dtString(DateTime.addDuration(dt, hours24))
+            == "2024-03-11T02:30:00-04:00[America/New_York]"
+        )
+      },
+      _ => assert false,
+    }
+  },
+  Err(_) => assert false,
+}
+// The same two operations on an unzoned value agree.
+match (DateTime.of(2024, 3, 10, 1, 30)) {
+  Ok(dt) => {
+    match ((Period.make(days=1), Duration.make(hours=24))) {
+      (Ok(day), Ok(hours24)) => {
+        ok(
+          "unzoned period",
+          dtString(DateTime.addPeriod(dt, day)) == "2024-03-11T01:30:00"
+        )
+        ok(
+          "unzoned duration",
+          dtString(DateTime.addDuration(dt, hours24)) == "2024-03-11T01:30:00"
+        )
+      },
+      _ => assert false,
+    }
+  },
+  Err(_) => assert false,
+}
+
+// startOfDay and now.
+match (DateTime.of(2024, 6, 15, 9, 30, zone=Some(toronto))) {
+  Ok(dt) =>
+    ok(
+      "start of day",
+      dtString(DateTime.startOfDay(dt))
+        == "2024-06-15T00:00:00-04:00[America/Toronto]"
+    ),
+  Err(_) => assert false,
+}
+ok("now works", Result.isOk(DateTime.now(toronto)))
+
+// compare: unzoned before zoned; zoned by instant.
+match (
+  (
+    DateTime.of(2024, 1, 1, 0, 0),
+    DateTime.of(2024, 1, 1, 0, 0, zone=Some(TimeZone.Utc)),
+  )
+) {
+  (Ok(plain), Ok(zoned)) => {
+    ok("unzoned before zoned", DateTime.compare(plain, zoned) == -1)
+    ok("zoned and unzoned differ", !DateTime.(==)(plain, zoned))
+  },
+  _ => assert false,
+}
+
+// --- DateTime.parse ---
+
+ok("parse unzoned", match (DateTime.parse("2024-06-15T09:30:00")) {
+  Ok(dt) => dt.zone == None,
+  Err(_) => false,
+})
+ok("parse Z", match (DateTime.parse("2024-06-15T09:30:00Z")) {
+  Ok(dt) => dt.zone == Some(TimeZone.Utc),
+  Err(_) => false,
+})
+ok("parse offset", match (DateTime.parse("2024-06-15T09:30:00-04:00")) {
+  Ok(dt) => dt.zone == Some(TimeZone.FixedOffset(-240)),
+  Err(_) => false,
+})
+ok(
+  "parse bracket",
+  match (DateTime.parse("2024-06-15T09:30:00-04:00[America/Toronto]")) {
+    Ok(dt) => dt.zone == Some(TimeZone.America.toronto),
+    Err(_) => false,
+  }
+)
+ok(
+  "parse utc projected",
+  match (DateTime.parse("2024-06-15T13:30:00Z[America/Toronto]")) {
+    Ok(dt) => dt.zone == Some(TimeZone.America.toronto) && dt.time.hour == 9,
+    Err(_) => false,
+  }
+)
+ok(
+  "parse wrong offset",
+  match (DateTime.parse("2024-06-01T12:00:00-05:00[America/New_York]")) {
+    Err(DateTimeError.Ambiguous(_)) => true,
+    _ => false,
+  }
+)
+ok(
+  "parse overlap offset",
+  match (DateTime.parse("2024-11-03T01:30:00-05:00[America/New_York]")) {
+    Ok(dt) => match (dt.instant) {
+      Some(i) => i.epochNanos == 1_730_615_400_000_000_000L,
+      None => false,
+    },
+    Err(_) => false,
+  }
+)
+ok(
+  "parse zone name casing",
+  match (DateTime.parse("2024-06-01T12:00:00[utc]")) {
+    Ok(dt) => dt.zone == Some(TimeZone.Etc.utc),
+    Err(_) => false,
+  }
+)
+ok(
+  "parse link bracket",
+  match (DateTime.parse("2024-06-01T12:00:00[US/Eastern]")) {
+    Ok(dt) => dt.zone == Some(TimeZone.America.newYork),
+    Err(_) => false,
+  }
+)
+ok(
+  "parse iso calendar ignored",
+  Result.isOk(DateTime.parse("2024-06-01T12:00:00[u-ca=iso8601]"))
+)
+ok(
+  "parse other calendar",
+  Result.isErr(DateTime.parse("2024-06-01T12:00:00[u-ca=hebrew]"))
+)
+ok("parse lowercase t", Result.isOk(DateTime.parse("2020-01-02t03:04:05")))
+ok("parse space", Result.isOk(DateTime.parse("2020-01-02 03:04")))
+ok("parse basic", Result.isOk(DateTime.parse("20200102T030405")))
+ok("parse clamps second 60", match (DateTime.parse("2016-12-31T23:59:60")) {
+  Ok(dt) => dt.time.second == 59 && dt.zone == None,
+  Err(_) => false,
+})
+
+// --- Date / Time parse ---
+
+ok("date parse basic", match (Date.parse("20200102")) {
+  Ok(d) => d.year == 2020 && d.month == 1 && d.day == 2,
+  Err(_) => false,
+})
+ok("date parse expanded", match (Date.parse("+002020-01-02")) {
+  Ok(d) => d.year == 2020,
+  Err(_) => false,
+})
+ok("date parse negative", match (Date.parse("-000001-01-01")) {
+  Ok(d) => d.year == -1,
+  Err(_) => false,
+})
+ok("date parse week date rejected", Result.isErr(Date.parse("2024-W24-6")))
+ok("time parse comma", match (Time.parse("12:30:01,5")) {
+  Ok(t) => t.nanosecond == 500_000_000,
+  Err(_) => false,
+})
+ok("time parse basic", match (Time.parse("T030405")) {
+  Ok(t) => t.hour == 3 && t.minute == 4 && t.second == 5,
+  Err(_) => false,
+})
+
+// --- pattern format ---
+
+match (DateTime.of(2024, 6, 15, 9, 30, second=5, nanosecond=123_456_789)) {
+  Ok(dt) => {
+    ok("format ymd", DateTime.format(dt, "YYYY-MM-DD") == Ok("2024-06-15"))
+    ok("format us", DateTime.format(dt, "MM/DD/YYYY") == Ok("06/15/2024"))
+    ok(
+      "format hms",
+      DateTime.format(dt, "YYYY-MM-DD HH:mm:ss") == Ok("2024-06-15 09:30:05")
+    )
+    ok("format millis", DateTime.format(dt, "ss.SSS") == Ok("05.123"))
+    ok(
+      "format literal",
+      DateTime.format(dt, "'on' YYYY-MM-DD") == Ok("on 2024-06-15")
+    )
+    ok("format yy", DateTime.format(dt, "YY") == Ok("24"))
+    ok("format unclosed", Result.isErr(DateTime.format(dt, "'unclosed")))
+  },
+  Err(_) => assert false,
+}
+
+// --- Duration / Period ---
+
+match (Duration.make(hours=1, minutes=30)) {
+  Ok(d) => {
+    ok("duration time only", Duration.isTimeOnly(d))
+    ok("duration iso", Duration.toISOString(d) == "PT1H30M")
+  },
+  Err(_) => assert false,
+}
+match (Duration.parse("P1Y2M3DT4H5M6S")) {
+  Ok(d) =>
+    ok(
+      "duration parse",
+      d.period.years == 1
+        && d.period.months == 2
+        && d.period.days == 3
+        && d.span.hours == 4
+    ),
+  Err(_) => assert false,
+}
+match (Duration.parse("PT1.5H")) {
+  Ok(d) => ok("duration fraction", d.span.hours == 1 && d.span.minutes == 30),
+  Err(_) => assert false,
+}
+ok("duration fraction on day", Result.isErr(Duration.parse("P1.5D")))
+
+// --- Interval ---
+
+let a = Instant.fromUnixNanos(0L)
+let b = Instant.fromUnixNanos(1_000_000_000L)
+match (Interval.make(a, b)) {
+  Ok(iv) => {
+    ok("interval contains start", Interval.containsInstant(iv, a))
+    ok("interval excludes end", !Interval.containsInstant(iv, b))
+    ok("interval not empty", !Interval.isEmpty(iv))
+  },
+  Err(_) => assert false,
+}
+ok("interval end before start", Result.isErr(Interval.make(b, a)))
+let c = Instant.fromUnixNanos(2_000_000_000L)
+match ((Interval.make(a, c), Interval.make(b, c), Interval.make(a, a))) {
+  (Ok(wide), Ok(later), Ok(empty)) => {
+    ok("overlapping intervals", Interval.overlaps(wide, later))
+    match (Interval.intersection(wide, later)) {
+      Some(iv) =>
+        ok(
+          "intersection is the overlap",
+          iv.rangeStart == b && iv.rangeEnd == c
+        ),
+      None => assert false,
+    }
+    match (Interval.make(a, b)) {
+      Ok(early) => {
+        ok(
+          "abutting intervals do not overlap",
+          !Interval.overlaps(early, later)
+        )
+        ok("abutting intervals abut", Interval.isAdjacent(early, later))
+        ok(
+          "abutting intersection is empty",
+          match (Interval.intersection(early, later)) {
+            None => true,
+            Some(_) => false,
+          }
+        )
+      },
+      Err(_) => assert false,
+    }
+    ok("empty interval is empty", Interval.isEmpty(empty))
+    ok("empty interval overlaps nothing", !Interval.overlaps(empty, wide))
+    ok("empty interval excludes its start", !Interval.containsInstant(empty, a))
+  },
+  _ => assert false,
+}
+match (
+  (
+    DateTime.of(2024, 1, 1, 9, 0, zone=Some(toronto)),
+    DateTime.of(2024, 1, 1, 17, 0, zone=Some(toronto)),
+    DateTime.of(2024, 1, 1, 12, 0, zone=Some(toronto)),
+    DateTime.of(2024, 1, 1, 12, 0),
+  )
+) {
+  (Ok(start), Ok(end), Ok(noon), Ok(plain)) => {
+    match (Interval.between(start, end)) {
+      Ok(iv) => {
+        ok("contains noon", Interval.contains(iv, noon) == Ok(true))
+        ok("contains needs zone", match (Interval.contains(iv, plain)) {
+          Err(DateTimeError.ZoneRequired(_)) => true,
+          _ => false,
+        })
+      },
+      Err(_) => assert false,
+    }
+    ok("between needs zone", Result.isErr(Interval.between(plain, end)))
+  },
+  _ => assert false,
+}
+
+// --- LeapSeconds ---
+
+ok("27 leap seconds", List.length(LeapSeconds.table) == 27)
+ok(
+  "all positive",
+  List.every((leap: LeapSeconds.Leap) => leap.delta == 1, LeapSeconds.table)
+)
+match (Date.make(2016, 12, 31)) {
+  Ok(d) => {
+    ok("2016-12-31 has insertion", LeapSeconds.hasInsertion(d))
+    ok("2016-12-31 has no deletion", !LeapSeconds.hasDeletion(d))
+  },
+  Err(_) => assert false,
+}
+match (Date.make(2017, 1, 1)) {
+  Ok(d) => ok("2017-01-01 has none", !LeapSeconds.hasInsertion(d)),
+  Err(_) => assert false,
+}
+let taiAt = text => match (Instant.parse(text)) {
+  Ok(i) => LeapSeconds.taiMinusUtc(i),
+  Err(_) => Err(DateTimeError.Parse(text)),
+}
+ok("tai 1972-01-01", taiAt("1972-01-01T00:00:00Z") == Ok(10))
+ok("tai before 1972", match (taiAt("1971-12-31T23:59:59Z")) {
+  Err(DateTimeError.OutOfRange(_)) => true,
+  _ => false,
+})
+ok("tai after first leap", taiAt("1972-07-01T00:00:00Z") == Ok(11))
+ok("tai at the 2016 leap instant", taiAt("2016-12-31T23:59:59Z") == Ok(36))
+ok("tai after the 2016 leap", taiAt("2017-01-01T00:00:00Z") == Ok(37))
+ok("tai now", taiAt("2026-01-01T00:00:00Z") == Ok(37))
+
+// --- Leap seconds in a zoned time-only add ---
+
+let moved = (text, duration) => match (DateTime.parse(text)) {
+  Ok(dt) => match (DateTime.addDuration(dt, duration)) {
+    Ok(next) => DateTime.toString(next),
+    Err(_) => "<error>",
+  },
+  Err(_) => "<error>",
+}
+
+match (
+  (
+    Duration.make(hours=1),
+    Duration.make(seconds=1),
+    Duration.make(hours=24),
+    Period.make(days=1),
+  )
+) {
+  (Ok(hour), Ok(second), Ok(dayHours), Ok(oneDay)) => {
+    ok(
+      "one hour across the 2016 leap",
+      moved("2016-12-31T23:00:00Z", hour) == "2017-01-01T00:00:01Z"
+    )
+    ok(
+      "one hour that stops before the leap",
+      moved("2016-12-31T22:00:00Z", hour) == "2016-12-31T23:00:00Z"
+    )
+    ok(
+      "subtracting that hour returns to 23:00",
+      moved("2017-01-01T00:00:01Z", Duration.negate(hour))
+        == "2016-12-31T23:00:00Z"
+    )
+    ok(
+      "one second from 23:59:59 includes the leap midnight",
+      moved("2016-12-31T23:59:59Z", second) == "2017-01-01T00:00:01Z"
+    )
+    ok(
+      "one second back from 00:00:01 stops on the leap midnight",
+      moved("2017-01-01T00:00:01Z", Duration.negate(second))
+        == "2017-01-01T00:00:00Z"
+    )
+    ok(
+      "24 hours across the leap",
+      moved("2016-12-31T12:00:00Z", dayHours) == "2017-01-01T12:00:01Z"
+    )
+    ok(
+      "a calendar day keeps the local time",
+      match (DateTime.parse("2016-12-31T12:00:00Z")) {
+        Ok(dt) => match (DateTime.addPeriod(dt, oneDay)) {
+          Ok(next) => DateTime.toString(next) == "2017-01-01T12:00:00Z",
+          Err(_) => false,
+        },
+        Err(_) => false,
+      }
+    )
+    ok(
+      "unzoned time add does not insert the leap",
+      moved("2016-12-31T23:00:00", hour) == "2017-01-01T00:00:00"
+    )
+    ok(
+      "New York hour across the leap",
+      moved("2016-12-31T18:00:00-05:00[America/New_York]", hour)
+        == "2016-12-31T19:00:01-05:00[America/New_York]"
+    )
+  },
+  _ => assert false,
+}
+
+match (
+  (
+    Instant.parse("1972-06-30T12:00:00Z"),
+    Instant.parse("1973-01-01T12:00:00Z"),
+    Instant.parse("2016-12-31T23:00:00Z"),
+    Instant.parse("2017-01-01T00:00:00Z"),
+    Instant.parse("2024-06-15T12:00:00Z"),
+    Instant.parse("2024-06-15T13:00:00Z"),
+  )
+) {
+  (Ok(a), Ok(b), Ok(c), Ok(d), Ok(e), Ok(f)) => {
+    ok("two leaps in 1972", LeapSeconds.deltaBetween(a, b) == 2)
+    ok("backward across two leaps", LeapSeconds.deltaBetween(b, a) == -2)
+    ok("2016 leap in range", LeapSeconds.deltaBetween(c, d) == 1)
+    ok("no leap in a 2024 hour", LeapSeconds.deltaBetween(e, f) == 0)
+  },
+  _ => assert false,
+}
+
+print("DateTime tests passed")

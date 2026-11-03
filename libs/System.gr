@@ -1,0 +1,31 @@
+/**
+ * System clock access. 
+ * 
+ * NOTE: Please note that this is system dependant and relies on the WASI API.
+ */
+module System
+
+from "@std/wasi/time" include Time
+from "./DateTimeError.gr" include DateTimeError
+from "./Instant.gr" include Instant
+from "./Duration.gr" include Duration
+
+/**
+ * The current monent in time.
+ * 
+ * @returns: The current moment in time or an error if the system clock is not available
+ */
+provide let nowInstant = () => match (Time.realTime()) {
+  Ok(epochNanos) => Ok({ epochNanos, }: Instant.Instant),
+  Err(err) => Err(DateTimeError.System(toString(err))),
+}
+
+/**
+ * Monotonic clock sample as a time-only duration (nanoseconds).
+ * 
+ * @returns: The monotonic clock sample or an error if the system clock is not available
+ */
+provide let monotonicNow = () => match (Time.monotonicTime()) {
+  Ok(nanos) => Ok(Duration.fromTimeNanos(nanos)),
+  Err(err) => Err(DateTimeError.System(toString(err))),
+}

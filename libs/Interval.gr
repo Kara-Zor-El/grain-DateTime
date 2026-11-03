@@ -1,0 +1,169 @@
+/**
+ * Half-open ranges of instants, [rangeStart, rangeEnd).
+ * 
+ * This is mostly a wrapper around the `Range` module
+ * 
+ * TODO: Add more documentation and examples
+ * TODO: Add toString function (with basic and extended formats))
+ */
+module Interval
+
+from "@std/range" include Range
+from "./DateTimeError.gr" include DateTimeError
+from "./Instant.gr" include Instant
+use Instant.{ type Instant, (<), (==) }
+from "./DateTime.gr" include DateTime
+
+provide type Interval = Range<Instant>
+
+/**
+ * Make an interval.
+ * 
+ * TODO: Consider making this throw an exception instead of returning an error
+ * 
+ * @param start: The start instant
+ * @param end: The end instant
+ * 
+ * @returns: The interval or an error
+ * 
+ * @example make({ epochNanos: 0L }, { epochNanos: 1000L }) == Ok({ rangeStart: { epochNanos: 0L }, rangeEnd: { epochNanos: 1000L } }: Interval)
+ */
+provide let make = (start: Instant, end: Instant) => {
+  if (end < start) {
+    Err(DateTimeError.OutOfRange("Interval end must be >= start"))
+  } else {
+    Ok({ rangeStart: start, rangeEnd: end }: Interval)
+  }
+}
+
+/**
+ * The interval between two zoned date-times.
+ * 
+ * @param start: The start date-time
+ * @param end: The end date-time
+ * 
+ * @returns: The interval or an error
+ * 
+ * @example between({ year: 2026, month: 12, day: 6, hour: 0, minute: 0, second: 0, nanosecond: 0 }, { year: 2026, month: 12, day: 6, hour: 0, minute: 0, second: 0, nanosecond: 0 }) == Ok({ rangeStart: { epochNanos: 0L }, rangeEnd: { epochNanos: 0L } }: Interval)
+ */
+provide let between = (start: DateTime.DateTime, end: DateTime.DateTime) => {
+  match ((DateTime.toInstant(start), DateTime.toInstant(end))) {
+    (Ok(s), Ok(e)) => make(s, e),
+    (Err(err), _) => Err(err),
+    (_, Err(err)) => Err(err),
+  }
+}
+
+/**
+ * Check to see if the interval contains an instant.
+ * 
+ * @param interval: The interval
+ * @param instant: The instant
+ * @returns: True if the instant is in the interval, false otherwise
+ */
+provide let containsInstant = (interval: Interval, instant: Instant) => {
+  Range.inRange(compare=Instant.compare, instant, interval)
+}
+
+/**
+ * Check to see if a date-time lies within an interval.
+ * 
+ * @param interval: The interval
+ * @param dt: The date-time
+ * 
+ * @returns: True if the date-time is in the interval, false otherwise
+ */
+provide let contains = (interval: Interval, dt: DateTime.DateTime) => {
+  match (DateTime.toInstant(dt)) {
+    Ok(instant) => Ok(containsInstant(interval, instant)),
+    Err(err) => Err(err),
+  }
+}
+
+/**
+ * Check to see if two intervals overlap.
+ * 
+ * @param a: The first interval
+ * @param b: The second interval
+ * 
+ * @returns: True if the intervals overlap, false otherwise
+ */
+provide let overlaps = (a: Interval, b: Interval) => {
+  match (Range.intersection(compare=Instant.compare, a, b)) {
+    Some(_) => true,
+    None => false,
+  }
+}
+
+/**
+ * Check to see if two intervals are adjacent.
+ * 
+ * @param a: The first interval
+ * @param b: The second interval
+ * 
+ * @returns: True if the intervals are adjacent, false otherwise
+ */
+provide let isAdjacent = (a: Interval, b: Interval) => {
+  a.rangeEnd == b.rangeStart || b.rangeEnd == a.rangeStart
+}
+
+/**
+ * The intersection of two intervals.
+ * 
+ * @param a: The first interval
+ * @param b: The second interval
+ * 
+ * @returns: The intersection or None if the intervals do not overlap
+ */
+provide let intersection = (a: Interval, b: Interval) => {
+  Range.intersection(compare=Instant.compare, a, b)
+}
+
+/**
+ * The duration of an interval.
+ * 
+ * @param interval: The interval
+ * 
+ * @returns: The duration
+ */
+provide let duration = (interval: Interval) => {
+  Instant.until(interval.rangeStart, interval.rangeEnd)
+}
+
+/**
+ * Check to see if an interval is empty.
+ * 
+ * @param interval: The interval
+ * 
+ * @returns: True if the interval is empty, false otherwise
+ */
+provide let isEmpty = (interval: Interval) => {
+  interval.rangeStart == interval.rangeEnd
+}
+
+/**
+ * Compare two intervals.
+ * 
+ * @param a: The first interval
+ * @param b: The second interval
+ * 
+ * @returns: A negative number if a is less than b, zero if a is equal to b, a positive number if a is greater than b
+ */
+provide let compare = (a: Interval, b: Interval) => {
+  let c = Instant.compare(a.rangeStart, b.rangeStart)
+  if (c != 0) c else Instant.compare(a.rangeEnd, b.rangeEnd)
+}
+
+/**
+ * Convert an interval to a string.
+ * 
+ * TODO: Add support for the extended format
+ *
+ * @param interval: The interval
+ *
+ * @returns: The string representation of the interval
+ */
+provide let toString = (interval: Interval) =>
+  Instant.toString(interval.rangeStart)
+    ++ "/"
+    ++ Instant.toString(interval.rangeEnd)

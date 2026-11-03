@@ -1,0 +1,334 @@
+/**
+ * Expand parsed tz items into per-zone transition lists.
+ */
+module TzExpand
+
+from "@std/list" include List
+from "@std/option" include Option
+from "@std/string" include String
+from "./TzParse.gr" include TzParse
+use TzParse.{ type ZoneLine, type Until }
+from "../libs/TzRules.gr" include TzRules
+use TzRules.{ type Rule }
+
+// Recurring rules are written through this year. Later instants use the tail.
+let horizonYear = 2100
+
+provide record Transition {
+  epochSeconds: Number,
+  offsetSeconds: Number,
+  isDst: Bool,
+  abbrev: String,
+}
+
+provide record Tail {
+  lastYear: Number,
+  saveAtEnd: Number,
+  stdOffsetSeconds: Number,
+  format: String,
+  rules: List<Rule>,
+}
+
+provide record ZoneData {
+  name: String,
+  transitions: List<Transition>,
+  tail: Option<Tail>,
+}
+
+let transition = (epochSeconds, offsetSeconds, isDst, abbrev) => {
+  { epochSeconds, offsetSeconds, isDst, abbrev }
+}
+
+let letterOf = opt => match (opt) {
+  Some(s) => s,
+  None => "",
+}
+
+let isNone = opt => match (opt) {
+  None => true,
+  Some(_) => false,
+}
+
+let rec insert = (tr, xs) => match (xs) {
+  [] => [tr],
+  [x, ...rest] => if (tr.epochSeconds < x.epochSeconds) {
+    [tr, x, ...rest]
+  } else {
+    [x, ...insert(tr, rest)]
+  },
+}
+
+let sortTransitions = trs => List.reduce((acc, tr) => insert(tr, acc), [], trs)
+
+let sameType = (a, b) =>
+  a.offsetSeconds == b.offsetSeconds
+    && a.isDst == b.isDst
+    && a.abbrev == b.abbrev
+
+// zic drops a transition whose local time does not move forward. The later
+// type replaces the previous one, so a standard-offset change and a rule at
+// the same clock time become one transition (Argentina 1999-10-03).
+let dedupe = trs => {
+  let mut acc = []
+  List.forEach(tr => {
+    match (acc) {
+      [] => acc = [tr],
+      [prev, ...older] => {
+        let folded = match (older) {
+          [before, ..._] => {
+            let localTr = tr.epochSeconds + prev.offsetSeconds
+            let localPrev = prev.epochSeconds + before.offsetSeconds
+            tr.epochSeconds > prev.epochSeconds && localTr <= localPrev
+          },
+          [] => false,
+        }
+        if (folded) {
+          match (older) {
+            [before, ...rest] => if (sameType(tr, before)) {
+              acc = [before, ...rest]
+            } else {
+              acc = [
+                transition(
+                  prev.epochSeconds,
+                  tr.offsetSeconds,
+                  tr.isDst,
+                  tr.abbrev
+                ),
+                before,
+                ...rest
+              ]
+            },
+            [] => acc = [tr],
+          }
+        } else if (tr.epochSeconds == prev.epochSeconds) {
+          acc = [tr, ...older]
+        } else if (sameType(tr, prev)) {
+          void
+        } else {
+          acc = [tr, ...acc]
+        }
+      },
+    }
+  }, trs)
+  List.reverse(acc)
+}
+
+let untilEpoch = (u: Until, std, save) =>
+  TzRules.instantAt(
+    u.year,
+    u.month,
+    u.onKind,
+    u.onDow,
+    u.onDay,
+    u.atSeconds,
+    u.atKind,
+    std,
+    save
+  )
+
+// "" is no rules. A number is a fixed save. Anything else is a rule name.
+// A numeric RULES field is a fixed save. A name is looked up later.
+let fixedSave = raw => {
+  if (raw == "") {
+    Some(0)
+  } else {
+    match (TzParse.parseOffsetSeconds(raw)) {
+      Ok(seconds) => Some(seconds),
+      Err(_) => None,
+    }
+  }
+}
+
+let expandZone = (lines: List<ZoneLine>, allRules: List<Rule>, lastYear) => {
+  let mut cursor = TzRules.beforeAll
+  let mut out = []
+  let mut tail = None
+  let count = List.length(lines)
+  let mut index = 0
+  List.forEach((line: ZoneLine) => {
+    let std = line.stdOffsetSeconds
+    let last = index == count - 1
+    match (fixedSave(line.rules)) {
+      Some(save) => {
+        let off = std + save
+        let isDst = save != 0
+        let abbr = TzRules.formatAbbrev(line.format, "", isDst, off)
+        let at = if (index == 0) TzRules.beforeAll else cursor
+        out = [transition(at, off, isDst, abbr), ...out]
+        match (line.until) {
+          Some(u) => cursor = untilEpoch(u, std, save),
+          None => void,
+        }
+      },
+      None => {
+        let rs = List.filter((r: Rule) => r.name == line.rules, allRules)
+        if (List.isEmpty(rs)) {
+          fail "unknown rules " ++ line.rules ++ " for " ++ line.name
+        }
+        let mut projFrom = TzRules.maxYear
+        List.forEach((r: Rule) => {
+          if (r.fromYear < projFrom) projFrom = r.fromYear
+        }, rs)
+        let projTo = if (last) {
+          lastYear
+        } else {
+          match (line.until) {
+            Some(u) => u.year,
+            None => lastYear,
+          }
+        }
+        let events = if (projFrom > projTo) {
+          []
+        } else {
+          TzRules.projectRules(rs, std, 0, projFrom, projTo)
+        }
+        let mut save = 0
+        let mut startOff = std
+        let mut startLetter = None
+        let mut useStart = index > 0
+        let mut defaultLetter = None
+        let mut defaultSave = 0
+        let mut rest = events
+        let mut stop = false
+        while (!stop) {
+          match (rest) {
+            [] => stop = true,
+            [ev, ...xs] => {
+              let off = std + ev.saveSeconds
+              let past = match (line.until) {
+                None => false,
+                Some(u) => ev.epochSeconds >= untilEpoch(u, std, save),
+              }
+              if (past) {
+                if (useStart && isNone(startLetter) && off == startOff) {
+                  startLetter = Some(ev.letter)
+                }
+                stop = true
+              } else {
+                rest = xs
+                if (index == 0 && !ev.isDst && isNone(defaultLetter)) {
+                  defaultLetter = Some(ev.letter)
+                  defaultSave = ev.saveSeconds
+                }
+                if (useStart && ev.epochSeconds == cursor) {
+                  useStart = false
+                }
+                if (useStart && ev.epochSeconds < cursor) {
+                  startOff = off
+                  startLetter = Some(ev.letter)
+                } else {
+                  if (useStart && isNone(startLetter) && startOff == off) {
+                    startLetter = Some(ev.letter)
+                  }
+                  let abbr = TzRules.formatAbbrev(
+                    line.format,
+                    ev.letter,
+                    ev.isDst,
+                    off
+                  )
+                  out = [
+                    transition(ev.epochSeconds, off, ev.isDst, abbr),
+                    ...out
+                  ]
+                }
+                save = ev.saveSeconds
+              }
+            },
+          }
+        }
+        if (useStart) {
+          let isDst = startOff != std
+          let abbr = TzRules.formatAbbrev(
+            line.format,
+            letterOf(startLetter),
+            isDst,
+            startOff
+          )
+          out = [transition(cursor, startOff, isDst, abbr), ...out]
+        }
+        if (index == 0) {
+          let off = std + defaultSave
+          let isDst = off != std
+          let abbr = TzRules.formatAbbrev(
+            line.format,
+            letterOf(defaultLetter),
+            isDst,
+            off
+          )
+          out = [transition(TzRules.beforeAll, off, isDst, abbr), ...out]
+        }
+        match (line.until) {
+          Some(u) => cursor = untilEpoch(u, std, save),
+          None => void,
+        }
+        if (last) {
+          let ongoing = List.filter((r: Rule) => r.toYear > lastYear, rs)
+          if (!List.isEmpty(ongoing)) {
+            tail = Some(
+              {
+                lastYear,
+                saveAtEnd: save,
+                stdOffsetSeconds: std,
+                format: line.format,
+                rules: ongoing,
+              },
+            )
+          }
+        }
+      },
+    }
+    index += 1
+  }, lines)
+  (dedupe(sortTransitions(out)), tail)
+}
+
+let horizonOf = (rules, lines) => {
+  let mut h = horizonYear
+  List.forEach((rule: Rule) => {
+    if (rule.toYear != TzRules.maxYear && rule.toYear > h) h = rule.toYear
+  }, rules)
+  List.forEach((line: ZoneLine) => {
+    match (line.until) {
+      Some(u) => if (u.year > h) h = u.year,
+      None => void,
+    }
+  }, lines)
+  h
+}
+
+provide let expand = (items: List<TzParse.TzItem>) => {
+  let ruleRev = List.reduce((acc, item) => match (item) {
+    TzParse.Rule(r) => [r, ...acc],
+    _ => acc,
+  }, [], items)
+  let linkRev = List.reduce((acc, item) => match (item) {
+    TzParse.Link(l) => [(l.linkName, l.target), ...acc],
+    _ => acc,
+  }, [], items)
+  let lineRev = List.reduce((acc, item) => match (item) {
+    TzParse.Zone(z) => [z, ...acc],
+    _ => acc,
+  }, [], items)
+  let rules = List.reverse(ruleRev)
+  let links = List.reverse(linkRev)
+  let lines = List.reverse(lineRev)
+  let lastYear = horizonOf(rules, lines)
+  print("rule-horizon=" ++ toString(lastYear))
+
+  let mut names = []
+  let mut seen = []
+  List.forEach((line: ZoneLine) => {
+    if (!List.contains(line.name, seen)) {
+      seen = [line.name, ...seen]
+      names = [line.name, ...names]
+    }
+  }, lines)
+  names = List.reverse(names)
+
+  let zones = List.map(name => {
+    let zoneLines = List.filter((z: ZoneLine) => z.name == name, lines)
+    let (transitions, tail) = expandZone(zoneLines, rules, lastYear)
+    { name, transitions, tail }
+  }, names)
+  (zones, links)
+}

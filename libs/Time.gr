@@ -1,0 +1,332 @@
+/**
+ * Time: a time of day with one-nanosecond resolution, no date and no zone.
+ * 
+ * TODO: More docs and examples
+ * TODO: Once make and parse throw exceptions rather than returning errors,
+ * update examples to use Time.make and Time.parse
+ */
+module Time
+
+from "@std/int64" include Int64
+from "@std/number" include Number
+from "@std/string" include String
+from "@std/array" include Array
+from "./DateTimeError.gr" include DateTimeError
+from "./Date.gr" include Date
+use Date.{ type Overflow }
+from "./Iso.gr" include Iso
+
+/**
+ * A time of day. Build one with `make` or `parse`.
+ */
+provide record Time {
+  hour: Number,
+  minute: Number,
+  second: Number,
+  nanosecond: Number,
+}
+
+provide let nanosPerSecond = Iso.nanosPerSecond
+provide let nanosPerMinute = Iso.nanosPerMinute
+provide let nanosPerHour = Iso.nanosPerHour
+provide let nanosPerDay = Iso.nanosPerDay
+
+/**
+ * Check fields and build a time. `Reject` refuses a field out of range.
+ * `Constrain` clamps it. Second 60 is out of range.
+ * 
+ * @param hour: The hour
+ * @param minute: The minute
+ * @param second: The second
+ * @param nanosecond: The nanosecond
+ * @param overflow: The overflow strategy
+ * 
+ * @returns: The time or an error
+ * 
+ * @example make(12, 30, 0, 0) == Ok({ hour: 12, minute: 30, second: 0, nanosecond: 0 }: Time)
+ */
+provide let make = (
+  hour,
+  minute,
+  second=0,
+  nanosecond=0,
+  overflow=Date.Reject: Overflow,
+) => {
+  if (
+    !Number.isInteger(hour)
+    || !Number.isInteger(minute)
+    || !Number.isInteger(second)
+    || !Number.isInteger(nanosecond)
+  ) {
+    return Err(DateTimeError.InvalidTime("Time fields must be integers"))
+  }
+  return match (overflow) {
+    Date.Constrain =>
+      Ok(
+        {
+          hour: Number.clamp({ rangeStart: 0, rangeEnd: 23 }, hour),
+          minute: Number.clamp({ rangeStart: 0, rangeEnd: 59 }, minute),
+          second: Number.clamp({ rangeStart: 0, rangeEnd: 59 }, second),
+          nanosecond: Number.clamp(
+            { rangeStart: 0, rangeEnd: 999_999_999 },
+            nanosecond
+          ),
+        }: Time,
+      ),
+    Date.Reject => {
+      if (hour < 0 || hour > 23) {
+        return Err(DateTimeError.InvalidTime("Hour out of range"))
+      }
+      if (minute < 0 || minute > 59) {
+        return Err(DateTimeError.InvalidTime("Minute out of range"))
+      }
+      if (second < 0 || second > 59) {
+        return Err(DateTimeError.InvalidTime("Second out of range"))
+      }
+      if (nanosecond < 0 || nanosecond > 999_999_999) {
+        return Err(DateTimeError.InvalidTime("Nanosecond out of range"))
+      }
+      return Ok({ hour, minute, second, nanosecond }: Time)
+    },
+  }
+}
+
+/**
+ * Divide an integer by another integer and return the quotient and remainder.
+ * 
+ * TODO: Once Number.divMod is available, use that instead.
+ * 
+ * @param x: The dividend
+ * @param d: The divisor
+ * 
+ * @returns: A tuple containing the quotient and remainder
+ * 
+ * @example floorDivRem(10L, 3L) == (3L, 1L)
+ */
+provide let floorDivRem = (x: Int64, d: Int64) => {
+  use Int64.{ (/), rem, (<), (+), (-) }
+  let q = x / d
+  let r = rem(x, d)
+  if (r < 0L) {
+    (q - 1L, r + d)
+  } else {
+    (q, r)
+  }
+}
+
+/**
+ * Nanoseconds since midnight.
+ * 
+ * @param time: The time
+ * 
+ * @returns: The nanoseconds since midnight
+ * 
+ * @example toNanoOfDay({ hour: 12, minute: 30, second: 0, nanosecond: 0 }) == 45000000000L
+ */
+provide let toNanoOfDay = (time: Time) =>
+  Iso.toNanos(time.hour, time.minute, time.second, time.nanosecond)
+
+/**
+ * Time for a nanosecond count with no range check. The caller has already
+ * reduced it into one day.
+ * 
+ * @param nanos: The nanoseconds since midnight
+ * 
+ * @returns: The time
+ * 
+ * @example fromNanoOfDayUnchecked(45000000000L) == { hour: 12, minute: 30, second: 0, nanosecond: 0 }: Time
+ */
+provide let fromNanoOfDayUnchecked = (nanos: Int64) => {
+  let (hours, remHours) = floorDivRem(nanos, nanosPerHour)
+  let (minutes, remMinutes) = floorDivRem(remHours, nanosPerMinute)
+  let (seconds, remSeconds) = floorDivRem(remMinutes, nanosPerSecond)
+  {
+    hour: Int64.toNumber(hours),
+    minute: Int64.toNumber(minutes),
+    second: Int64.toNumber(seconds),
+    nanosecond: Int64.toNumber(remSeconds),
+  }: Time
+}
+
+/**
+ * Time for a nanosecond count in `0` up to, not including, one day.
+ * 
+ * @param nanos: The nanoseconds since midnight
+ * 
+ * @returns: The time or an error
+ * 
+ * @example fromNanoOfDay(45000000000L) == Ok({ hour: 12, minute: 30, second: 0, nanosecond: 0 }: Time)
+ */
+provide let fromNanoOfDay = (nanos: Int64) => {
+  use Int64.{ (<), (>=) }
+  if (nanos < 0L || nanos >= nanosPerDay) {
+    Err(DateTimeError.OutOfRange("Nanosecond of day out of range"))
+  } else {
+    Ok(fromNanoOfDayUnchecked(nanos))
+  }
+}
+
+/**
+ * Convert a time to a string.
+ * 
+ * @param time: The time
+ * 
+ * @returns: The string representation of the time
+ * 
+ * @example toString({ hour: 12, minute: 30, second: 0, nanosecond: 0 }) == "12:30:00"
+ */
+provide let toString = (time: Time) => {
+  let base = Iso.pad2(time.hour)
+    ++ ":"
+    ++ Iso.pad2(time.minute)
+    ++ ":"
+    ++ Iso.pad2(time.second)
+  if (time.nanosecond == 0) {
+    base
+  } else {
+    base ++ "." ++ Iso.padNano(time.nanosecond)
+  }
+}
+
+/**
+ * Read a time: `09:30`, `09:30:00`, `09:30:00.5`, with a comma or a dot as
+ * the decimal mark. A leading `T` allows the basic form `T093000`.
+ * 
+ * @param text: The text to parse
+ * 
+ * @returns: The time or an error
+ * 
+ * @example parse("09:30") == Ok({ hour: 9, minute: 30, second: 0, nanosecond: 0 }: Time)
+ * @example parse("09:30:00") == Ok({ hour: 9, minute: 30, second: 0, nanosecond: 0 }: Time)
+ */
+provide let parse = (text: String) => {
+  let chars = String.explode(text)
+  let len = Array.length(chars)
+  let mut i = 0
+  let mut basicOk = false
+  if (len > 0 && (chars[0] == 'T' || chars[0] == 't')) {
+    i = 1
+    basicOk = true
+  }
+  match (Iso.readTime(text, chars, len, i, basicOk)) {
+    Err(err) => Err(err),
+    Ok((hour, minute, second, nanosecond, next)) => {
+      match (Iso.requireEnd(next, len)) {
+        Err(err) => Err(err),
+        Ok(_) =>
+          make(
+            hour,
+            minute,
+            second=second,
+            nanosecond=nanosecond,
+            overflow=Date.Constrain
+          ),
+      }
+    },
+  }
+}
+
+/**
+ * Calculate the difference between two times.
+ * 
+ * @param a: The first time
+ * @param b: The second time
+ * 
+ * @returns: The difference between the two times
+ * 
+ * @example difference({ hour: 12, minute: 30, second: 0, nanosecond: 0 }, { hour: 12, minute: 30, second: 0, nanosecond: 0 }) == { hour: 0, minute: 0, second: 0, nanosecond: 0 }
+ */
+provide let difference = (a: Time, b: Time) => {
+  use Int64.{ (-) }
+  let an = toNanoOfDay(a)
+  let bn = toNanoOfDay(b)
+  fromNanoOfDayUnchecked(an - bn)
+}
+
+/**
+ * Order by nanosecond of day: `-1`, `0`, or `1`.
+ * 
+ * @param a: The first time
+ * @param b: The second time
+ * 
+ * @returns: The comparison result
+ * 
+ * @example compare({ hour: 12, minute: 30, second: 0, nanosecond: 0 }, { hour: 12, minute: 30, second: 0, nanosecond: 0 }) == 0
+ */
+provide let compare = (a: Time, b: Time) => {
+  use Int64.{ (<) }
+  let an = toNanoOfDay(a)
+  let bn = toNanoOfDay(b)
+  if (an == bn) {
+    0
+  } else if (an < bn) {
+    -1
+  } else {
+    1
+  }
+}
+
+/**
+ * Check if two times are equal.
+ * 
+ * @param a: The first time
+ * @param b: The second time
+ * 
+ * @returns: True if the times are equal, false otherwise
+ * 
+ * @example { hour: 12, minute: 30, second: 0, nanosecond: 0 } == { hour: 12, minute: 30, second: 0, nanosecond: 0 } == true
+ */
+provide let (==) = (a: Time, b: Time) => {
+  a.hour == b.hour
+    && a.minute == b.minute
+    && a.second == b.second
+    && a.nanosecond == b.nanosecond
+}
+
+/**
+ * Check if one time is less than another.
+ * 
+ * @param a: The first time
+ * @param b: The second time
+ * 
+ * @returns: True if the first time is less than the second time, false otherwise
+ * 
+ * @example { hour: 12, minute: 45, second: 0, nanosecond: 0 } < { hour: 12, minute: 30, second: 0, nanosecond: 0 } == false
+ */
+provide let (<) = (a: Time, b: Time) => compare(a, b) < 0
+
+/**
+ * Check if one time is less than or equal to another.
+ * 
+ * @param a: The first time
+ * @param b: The second time
+ * 
+ * @returns: True if the first time is less than or equal to the second time, false otherwise
+ * 
+ * @example { hour: 12, minute: 30, second: 0, nanosecond: 0 } <= { hour: 12, minute: 30, second: 0, nanosecond: 0 } == true
+ */
+provide let (<=) = (a: Time, b: Time) => compare(a, b) <= 0
+
+/**
+ * Check if one time is greater than another.
+ * 
+ * @param a: The first time
+ * @param b: The second time
+ * 
+ * @returns: True if the first time is greater than the second time, false otherwise
+ * 
+ * @example { hour: 12, minute: 45, second: 0, nanosecond: 0 } > { hour: 12, minute: 30, second: 0, nanosecond: 0 } == true
+ */
+provide let (>) = (a: Time, b: Time) => compare(a, b) > 0
+
+/**
+ * Check if one time is greater than or equal to another.
+ * 
+ * @param a: The first time
+ * @param b: The second time
+ * 
+ * @returns: True if the first time is greater than or equal to the second time, false otherwise
+ * 
+ * @example { hour: 12, minute: 30, second: 0, nanosecond: 0 } >= { hour: 12, minute: 30, second: 0, nanosecond: 0 } == true
+ */
+provide let (>=) = (a: Time, b: Time) => compare(a, b) >= 0

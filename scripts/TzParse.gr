@@ -1,0 +1,457 @@
+/**
+ * Parse IANA tz source (Zone / Rule / Link lines).
+ */
+module TzParse
+
+from "@std/array" include Array
+from "@std/char" include Char
+from "@std/list" include List
+from "@std/number" include Number
+from "@std/option" include Option
+from "@std/string" include String
+from "../libs/TzRules.gr" include TzRules
+use TzRules.{ type Rule }
+
+provide record Until {
+  year: Number,
+  month: Number,
+  onKind: Number,
+  onDow: Number,
+  onDay: Number,
+  atSeconds: Number,
+  atKind: Number,
+}
+
+provide record ZoneLine {
+  name: String,
+  stdOffsetSeconds: Number,
+  rules: String,
+  format: String,
+  until: Option<Until>,
+}
+
+provide record LinkLine {
+  target: String,
+  linkName: String,
+}
+
+provide enum TzItem {
+  Rule(Rule),
+  Zone(ZoneLine),
+  ZoneCont(ZoneLine),
+  Link(LinkLine),
+}
+
+// zic: a "-" field is the empty string. Quotes are stripped.
+let splitFields = line => {
+  let chars = String.explode(line)
+  let len = Array.length(chars)
+  let mut fields = []
+  let mut i = 0
+  while (i < len) {
+    while (i < len && Char.Ascii.isWhitespace(chars[i])) {
+      i += 1
+    }
+    if (i >= len || chars[i] == '#') {
+      i = len
+    } else {
+      let mut cur = ""
+      while (i < len && chars[i] != '#' && !Char.Ascii.isWhitespace(chars[i])) {
+        if (chars[i] == '"') {
+          i += 1
+          while (i < len && chars[i] != '"') {
+            cur = cur ++ Char.toString(chars[i])
+            i += 1
+          }
+          if (i < len && chars[i] == '"') i += 1
+        } else {
+          cur = cur ++ Char.toString(chars[i])
+          i += 1
+        }
+      }
+      let stored = if (cur == "-") "" else cur
+      fields = [stored, ...fields]
+    }
+  }
+  List.reverse(fields)
+}
+
+let monthNum = raw => {
+  let n = if (String.length(raw) > 3) String.slice(0, end=3, raw) else raw
+  match (n) {
+    "Jan" => Some(1),
+    "Feb" => Some(2),
+    "Mar" => Some(3),
+    "Apr" => Some(4),
+    "May" => Some(5),
+    "Jun" => Some(6),
+    "Jul" => Some(7),
+    "Aug" => Some(8),
+    "Sep" => Some(9),
+    "Oct" => Some(10),
+    "Nov" => Some(11),
+    "Dec" => Some(12),
+    _ => None,
+  }
+}
+
+let dowNum = raw => {
+  let n = if (String.length(raw) > 3) String.slice(0, end=3, raw) else raw
+  match (n) {
+    "Mon" => Some(1),
+    "Tue" => Some(2),
+    "Wed" => Some(3),
+    "Thu" => Some(4),
+    "Fri" => Some(5),
+    "Sat" => Some(6),
+    "Sun" => Some(7),
+    _ => None,
+  }
+}
+
+/**
+ * `5`, `-4`, `5:30`, `-4:56:02` as seconds east of UTC.
+ * Empty and `0` are zero. A fractional second is truncated.
+ */
+provide let parseOffsetSeconds = raw => {
+  if (raw == "" || raw == "0") {
+    return Ok(0)
+  }
+  let neg = String.startsWith("-", raw)
+  let body = if (neg) {
+    String.slice(1, raw)
+  } else if (String.startsWith("+", raw)) {
+    String.slice(1, raw)
+  } else {
+    raw
+  }
+  let parts = String.split(":", body)
+  return match (Number.parseInt(parts[0], 10)) {
+    Err(_) => Err("bad offset"),
+    Ok(h) => {
+      let mut seconds = h * 3600
+      if (Array.length(parts) >= 2) {
+        match (Number.parseInt(parts[1], 10)) {
+          Ok(m) => seconds += m * 60,
+          Err(_) => return Err("bad offset minutes"),
+        }
+      }
+      if (Array.length(parts) >= 3) {
+        let secField = parts[2]
+        let secText = match (String.indexOf(".", secField)) {
+          Some(dot) => String.slice(0, end=dot, secField),
+          None => secField,
+        }
+        match (Number.parseInt(secText, 10)) {
+          Ok(s) => seconds += s,
+          Err(_) => return Err("bad offset seconds"),
+        }
+      }
+      return Ok(if (neg) 0 - seconds else seconds)
+    },
+  }
+}
+
+let parseSave = raw => {
+  let mut body = raw
+  let mut forced = None
+  if (String.length(body) > 0) {
+    let last = String.slice(String.length(body) - 1, body)
+    if (last == "d" || last == "D") {
+      forced = Some(true)
+      body = String.slice(0, end=String.length(body) - 1, body)
+    } else if (last == "s" || last == "S") {
+      forced = Some(false)
+      body = String.slice(0, end=String.length(body) - 1, body)
+    }
+  }
+  match (parseOffsetSeconds(body)) {
+    Err(msg) => Err(msg),
+    Ok(secs) => {
+      let isDst = match (forced) {
+        Some(v) => v,
+        None => secs != 0,
+      }
+      Ok((secs, isDst))
+    },
+  }
+}
+
+let parseYear = raw => {
+  if (raw == "min" || raw == "minimum") {
+    Ok(1)
+  } else if (raw == "max" || raw == "maximum") {
+    Ok(TzRules.maxYear)
+  } else if (raw == "only") {
+    Ok(-1)
+  } else {
+    Number.parseInt(raw, 10)
+  }
+}
+
+// Hours may pass 24 (`24:00` is the next midnight). A trailing s/w/u/g/z sets the clock.
+let parseAt = raw => {
+  let mut s = raw
+  let mut kind = TzRules.clockWall
+  if (String.length(s) > 0) {
+    let last = String.slice(String.length(s) - 1, s)
+    let lower = String.toAsciiLowercase(last)
+    if (
+      lower == "s"
+      || lower == "w"
+      || lower == "u"
+      || lower == "g"
+      || lower == "z"
+    ) {
+      s = String.slice(0, end=String.length(s) - 1, s)
+      kind = if (lower == "s") {
+        TzRules.clockStandard
+      } else if (lower == "w") {
+        TzRules.clockWall
+      } else {
+        TzRules.clockUniversal
+      }
+    }
+  }
+  if (s == "") s = "0"
+  match (parseOffsetSeconds(s)) {
+    Err(_) => Err("bad time"),
+    Ok(seconds) => Ok((seconds, kind)),
+  }
+}
+
+let parseOn = raw => {
+  if (String.startsWith("last", raw)) {
+    let rest = if (String.startsWith("last-", raw)) {
+      String.slice(5, raw)
+    } else {
+      String.slice(4, raw)
+    }
+    match (dowNum(rest)) {
+      Some(dow) => Ok((TzRules.onLast, dow, 0)),
+      None => Err("bad weekday"),
+    }
+  } else {
+    let splitAt = mark => match (String.indexOf(mark, raw)) {
+      None => None,
+      Some(i) =>
+        Some((i, String.slice(0, end=i, raw), String.slice(i + 2, raw))),
+    }
+    match (splitAt("<=")) {
+      Some((_, dowText, dayText)) =>
+        match ((dowNum(dowText), Number.parseInt(dayText, 10))) {
+          (Some(dow), Ok(day)) => Ok((TzRules.onOrBefore, dow, day)),
+          _ => Err("bad on"),
+        },
+      None => match (splitAt(">=")) {
+        Some((_, dowText, dayText)) =>
+          match ((dowNum(dowText), Number.parseInt(dayText, 10))) {
+            (Some(dow), Ok(day)) => Ok((TzRules.onOrAfter, dow, day)),
+            _ => Err("bad on"),
+          },
+        None => match (Number.parseInt(raw, 10)) {
+          Ok(day) => Ok((TzRules.onDayOfMonth, 0, day)),
+          Err(_) => Err("bad on"),
+        },
+      },
+    }
+  }
+}
+
+let parseUntil = fields => match (fields) {
+  [yearText] => match (parseYear(yearText)) {
+    Ok(year) =>
+      Ok(
+        {
+          year,
+          month: 1,
+          onKind: TzRules.onDayOfMonth,
+          onDow: 0,
+          onDay: 1,
+          atSeconds: 0,
+          atKind: TzRules.clockWall,
+        },
+      ),
+    Err(_) => Err("bad until year"),
+  },
+  [yearText, monthText] =>
+    match ((parseYear(yearText), monthNum(monthText))) {
+      (Ok(year), Some(month)) =>
+        Ok(
+          {
+            year,
+            month,
+            onKind: TzRules.onDayOfMonth,
+            onDow: 0,
+            onDay: 1,
+            atSeconds: 0,
+            atKind: TzRules.clockWall,
+          },
+        ),
+      _ => Err("bad until"),
+    },
+  [yearText, monthText, dayText] =>
+    match ((parseYear(yearText), monthNum(monthText), parseOn(dayText))) {
+      (Ok(year), Some(month), Ok((onKind, onDow, onDay))) =>
+        Ok(
+          {
+            year,
+            month,
+            onKind,
+            onDow,
+            onDay,
+            atSeconds: 0,
+            atKind: TzRules.clockWall,
+          },
+        ),
+      _ => Err("bad until"),
+    },
+  [yearText, monthText, dayText, timeText, ..._] =>
+    match (
+      (
+        parseYear(yearText),
+        monthNum(monthText),
+        parseOn(dayText),
+        parseAt(timeText),
+      )
+    ) {
+      (
+        Ok(year),
+        Some(month),
+        Ok((onKind, onDow, onDay)),
+        Ok((atSeconds, atKind)),
+      ) => Ok({ year, month, onKind, onDow, onDay, atSeconds, atKind }),
+      _ => Err("bad until"),
+    },
+  _ => Err("bad until"),
+}
+
+let zoneOf = (name, stdoff, rules, format, untilFields) => {
+  match (parseOffsetSeconds(stdoff)) {
+    Err(_) => Err("bad standard offset"),
+    Ok(std) => {
+      let until = if (List.isEmpty(untilFields)) {
+        Ok(None)
+      } else {
+        match (parseUntil(untilFields)) {
+          Ok(u) => Ok(Some(u)),
+          Err(msg) => Err(msg),
+        }
+      }
+      match (until) {
+        Err(msg) => Err(msg),
+        Ok(u) => Ok({ name, stdOffsetSeconds: std, rules, format, until: u }),
+      }
+    },
+  }
+}
+
+provide let parseLine = (line: String) => {
+  let split = String.split("#", line)
+  let cleaned = String.trim(split[0])
+  if (String.length(cleaned) == 0) {
+    return None
+  }
+  let fields = splitFields(cleaned)
+  return match (fields) {
+    ["Rule", name, fromY, toY, typeCol, mon, on, at, save, letter, ..._] => {
+      if (typeCol != "") {
+        fail "unsupported rule type"
+      }
+      match (
+        (
+          parseYear(fromY),
+          parseYear(toY),
+          monthNum(mon),
+          parseOn(on),
+          parseAt(at),
+          parseSave(save),
+        )
+      ) {
+        (
+          Ok(fy),
+          Ok(ty),
+          Some(month),
+          Ok((onKind, onDow, onDay)),
+          Ok((atSeconds, atKind)),
+          Ok((saveSeconds, isDst)),
+        ) => {
+          let toResolved = if (ty == -1) fy else ty
+          Some(
+            Rule(
+              {
+                name,
+                fromYear: fy,
+                toYear: toResolved,
+                month,
+                onKind,
+                onDow,
+                onDay,
+                atSeconds,
+                atKind,
+                saveSeconds,
+                isDst,
+                letter,
+              },
+            ),
+          )
+        },
+        _ => fail "bad rule",
+      }
+    },
+    ["Zone", name, stdoff, rules, format] =>
+      match (zoneOf(name, stdoff, rules, format, [])) {
+        Ok(z) => Some(Zone(z)),
+        Err(msg) => fail msg,
+      },
+    ["Zone", name, stdoff, rules, format, ...untilParts] =>
+      match (zoneOf(name, stdoff, rules, format, untilParts)) {
+        Ok(z) => Some(Zone(z)),
+        Err(msg) => fail msg,
+      },
+    ["Link", target, linkName, ..._] => Some(Link({ target, linkName })),
+    [stdoff, rules, format] => match (zoneOf("", stdoff, rules, format, [])) {
+      Ok(z) => Some(ZoneCont(z)),
+      Err(msg) => fail msg,
+    },
+    [stdoff, rules, format, ...untilParts] =>
+      match (zoneOf("", stdoff, rules, format, untilParts)) {
+        Ok(z) => Some(ZoneCont(z)),
+        Err(msg) => fail msg,
+      },
+    _ => fail "unrecognized tz line",
+  }
+}
+
+provide let parseFile = (contents: String) => {
+  let lines = String.split("\n", contents)
+  let mut items = []
+  let mut currentZone = ""
+  let len = Array.length(lines)
+  for (let mut i = 0; i < len; i += 1) {
+    match (parseLine(lines[i])) {
+      None => void,
+      Some(Rule(r)) => items = [Rule(r), ...items],
+      Some(Link(l)) => items = [Link(l), ...items],
+      Some(Zone(z)) => {
+        currentZone = z.name
+        items = [Zone(z), ...items]
+      },
+      Some(ZoneCont(z)) => {
+        items = [
+          Zone(
+            {
+              name: currentZone,
+              stdOffsetSeconds: z.stdOffsetSeconds,
+              rules: z.rules,
+              format: z.format,
+              until: z.until,
+            },
+          ),
+          ...items
+        ]
+      },
+    }
+  }
+  List.reverse(items)
+}

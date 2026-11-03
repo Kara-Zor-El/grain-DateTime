@@ -1,0 +1,291 @@
+/**
+ * Instant: a point on the continuous nanosecond timeline.
+ *
+ * Every day is 86400 seconds. An instant is essentially the number of nanoseconds since the Unix epoch
+ * and as such, leap seconds are ignored as we treat every day the same.
+ */
+module Instant
+
+from "@std/int64" include Int64
+from "@std/number" include Number
+from "@std/string" include String
+from "@std/array" include Array
+from "./DateTimeError.gr" include DateTimeError
+from "./Duration.gr" include Duration
+use Duration.{ type Duration }
+from "./Date.gr" include Date
+from "./Time.gr" include Time
+from "./Iso.gr" include Iso
+
+/**
+ * A point in time, as nanoseconds since the Unix epoch.
+ */
+provide record Instant {
+  epochNanos: Int64,
+}
+
+/**
+ * Create an instant from a number of nanoseconds since the Unix epoch.
+ * 
+ * @param epochNanos: The number of nanoseconds since the Unix epoch
+ * @returns: The instant
+ */
+provide let fromUnixNanos = (epochNanos: Int64) => {
+  { epochNanos, }: Instant
+}
+
+/**
+ * Get the number of nanoseconds since the Unix epoch from an instant.
+ * 
+ * @param instant: The instant
+ * @returns: The number of nanoseconds since the Unix epoch
+ */
+provide let toUnixNanos = (instant: Instant) => instant.epochNanos
+
+/**
+ * The epoch instant.
+ */
+provide let epoch = { epochNanos: 0L, }
+
+/**
+ * Create an instant from a number of seconds since the Unix epoch.
+ * 
+ * @param seconds: The number of seconds since the Unix epoch
+ * @returns: The instant
+ */
+provide let fromUnixSeconds = (seconds: Number) => {
+  if (!Number.isFinite(seconds)) {
+    return Err(DateTimeError.OutOfRange("Unix seconds must be finite"))
+  }
+  let nanos = Int64.fromNumber(Number.round(seconds * 1_000_000_000))
+  return Ok({ epochNanos: nanos, }: Instant)
+}
+
+let maxNanos = 9_223_372_036_854_775_807L
+let minNanos = -9_223_372_036_854_775_808L
+
+/**
+ * Checked `Int64` addition. Throws `Arithmetic` instead of wrapping.
+ * 
+ * @throws Arithmetic: When the sum does not fit in an `Int64`
+ */
+provide let checkedAdd = (a: Int64, b: Int64) => {
+  use Int64.{ (+), (-), (>), (<) }
+  if (b > 0L && a > maxNanos - b) {
+    throw DateTimeError.Arithmetic(
+      "Instant arithmetic overflowed Int64 nanoseconds",
+    )
+  } else if (b < 0L && a < minNanos - b) {
+    throw DateTimeError.Arithmetic(
+      "Instant arithmetic overflowed Int64 nanoseconds",
+    )
+  } else {
+    a + b
+  }
+}
+
+/**
+ * Nanoseconds since the epoch of a local date and time read as if it were
+ * UTC. 
+ * OutOfRange when that does not fit Int64.
+ * 
+ * @param date: The date
+ * @param time: The time
+ * @returns: The number of nanoseconds since the epoch or an error
+ */
+provide let localNanos = (date: Date.Date, time: Time.Time) => {
+  let seconds = Date.toEpochDay(date) * 86_400
+    + time.hour * 3_600
+    + time.minute * 60
+    + time.second
+  if (seconds < -9_223_372_037 || seconds > 9_223_372_036) {
+    Err(DateTimeError.OutOfRange("Date and time are outside the Instant range"))
+  } else {
+    let base = Int64.(*)(Int64.fromNumber(seconds), 1_000_000_000L)
+    Ok(checkedAdd(base, Int64.fromNumber(time.nanosecond)))
+  }
+}
+
+provide let until = (a: Instant, b: Instant) => {
+  use Int64.{ (-) }
+  Duration.fromTimeNanos(b.epochNanos - a.epochNanos)
+}
+
+// TODO: Is this just (-)???? Maybe we use an example here instead of a named function
+provide let since = (a: Instant, b: Instant) => until(b, a)
+
+provide let compare = (a: Instant, b: Instant) =>
+  compare(a.epochNanos, b.epochNanos)
+
+/**
+ * Date and time for an instant in UTC
+ * 
+ * @param instant: The instant
+ * @returns: The date and time in UTC
+ */
+provide let toDateAndTime = (instant: Instant) => {
+  let (days, nanoOfDay) = Time.floorDivRem(instant.epochNanos, Time.nanosPerDay)
+  (
+    Date.fromEpochDayUnchecked(Int64.toNumber(days)),
+    Time.fromNanoOfDayUnchecked(nanoOfDay),
+  )
+}
+
+/**
+ * ISO string with a Z suffix.
+ * 
+ * @param instant: The instant
+ * @returns: The ISO string
+ */
+provide let toString = (instant: Instant) => {
+  let (date, time) = toDateAndTime(instant)
+  Date.toString(date) ++ "T" ++ Time.toString(time) ++ "Z"
+}
+
+/**
+ * Read a date-time that carries an offset or Z. 
+ * A string with no offset is a DateTime, not an Instant.
+ * A bracketed zone is accepted and ignored.
+ * 
+ * @param text: The text to parse
+ * @returns: The instant or an error
+ */
+provide let parse = (text: String) => {
+  use Int64.{ (-) }
+  let chars = String.explode(text)
+  let len = Array.length(chars)
+  match (Iso.readDateTime(text, chars, len, "Expected datetime and timezone")) {
+    Err(err) => Err(err),
+    Ok((year, month, day, hour, minute, second, nanosecond, k)) => {
+      if (!Iso.isOffsetStart(chars, len, k)) {
+        Err(DateTimeError.Parse("Expected timezone offset"))
+      } else {
+        match (Iso.readOffset(text, chars, len, k)) {
+          Err(err) => Err(err),
+          Ok(off) => {
+            match (Iso.readZoneAnnotation(text, chars, len, off.at)) {
+              Err(err) => Err(err),
+              Ok((_, end)) => {
+                match (Iso.requireEnd(end, len)) {
+                  Err(err) => Err(err),
+                  Ok(_) => {
+                    match (Date.make(year, month, day)) {
+                      Err(_) =>
+                        Err(DateTimeError.Parse("Date is out of range")),
+                      Ok(date) => {
+                        match (
+                          Time.make(
+                            hour,
+                            minute,
+                            second=second,
+                            nanosecond=nanosecond,
+                            overflow=Date.Constrain
+                          )
+                        ) {
+                          Err(err) => Err(err),
+                          Ok(time) => {
+                            match (localNanos(date, time)) {
+                              Err(err) => Err(err),
+                              Ok(local) => {
+                                let epochNanos = checkedAdd(
+                                  local,
+                                  0L - off.nanos
+                                )
+                                Ok({ epochNanos, }: Instant)
+                              },
+                            }
+                          },
+                        }
+                      },
+                    }
+                  },
+                }
+              },
+            }
+          },
+        }
+      }
+    },
+  }
+}
+
+/**
+ * Add a duration to an instant.
+ * 
+ * @param instant: The instant
+ * @param duration: The duration
+ * @returns: The resulting instant
+ * @throws Arithmetic: When the duration is not time-only, or the sum overflows
+ */
+provide let (+) = (instant: Instant, duration: Duration) => {
+  if (!Duration.isTimeOnly(duration)) {
+    throw DateTimeError.Arithmetic(
+      "Instant.add only supports time-only durations",
+    )
+  }
+  // TODO: We can just add the spans once Duration is Period + Span
+  match (Duration.toTimeNanos(duration)) {
+    Ok(nanos) => {
+      { epochNanos: checkedAdd(instant.epochNanos, nanos), }: Instant
+    },
+    Err(DateTimeError.InvalidDuration(msg)) =>
+      throw DateTimeError.Arithmetic(msg),
+    Err(_) => throw DateTimeError.Arithmetic("Instant arithmetic failed"),
+  }
+}
+
+/**
+ * Subtract a duration from an instant.
+ * 
+ * @param instant: The instant
+ * @param duration: The duration
+ * @returns: The resulting instant
+ * @throws Arithmetic: When the duration is not time-only, or the sum overflows
+ */
+provide let (-) = (instant: Instant, duration: Duration) =>
+  instant + Duration.negate(duration)
+
+/**
+ * Check if two instants are equal.
+ * 
+ * @param a: The first instant
+ * @param b: The second instant
+ * @returns: True if the instants are equal, false otherwise
+ */
+provide let (==) = (a: Instant, b: Instant) => a.epochNanos == b.epochNanos
+
+/**
+ * Check if one instant is less than another.
+ * 
+ * @param a: The first instant
+ * @param b: The second instant
+ * @returns: True if the first instant is less than the second, false otherwise
+ */
+provide let (<) = (a: Instant, b: Instant) => compare(a, b) < 0
+
+/**
+ * Check if one instant is less than or equal to another.
+ * 
+ * @param a: The first instant
+ * @param b: The second instant
+ * @returns: True if the first instant is less than or equal to the second, false otherwise
+ */
+provide let (<=) = (a: Instant, b: Instant) => compare(a, b) <= 0
+
+/**
+ * Check if one instant is greater than another.
+ * 
+ * @param a: The first instant
+ * @param b: The second instant
+ * @returns: True if the first instant is greater than the second, false otherwise
+ */
+provide let (>) = (a: Instant, b: Instant) => compare(a, b) > 0
+
+/**
+ * Check if one instant is greater than or equal to another.
+ * 
+ * @param a: The first instant
+ * @param b: The second instant
+ * @returns: True if the first instant is greater than or equal to the second, false otherwise
+ */
+provide let (>=) = (a: Instant, b: Instant) => compare(a, b) >= 0

@@ -1,0 +1,354 @@
+/**
+ * Lookup over the packed IANA table in generated/TzTable.gr.
+ *
+ * The bytes layout is documented in scripts/TzCodegen.gr.
+ */
+module TzDatabase
+
+from "@std/bytes" include Bytes
+from "@std/int32" include Int32
+from "@std/int64" include Int64
+from "@std/list" include List
+from "@std/number" include Number
+from "@std/option" include Option
+from "@std/string" include String
+from "@std/uint8" include Uint8
+from "@std/uint16" include Uint16
+from "@std/uint32" include Uint32
+from "./generated/TzTable.gr" include TzTable
+from "./TzRules.gr" include TzRules
+use TzRules.{ type Rule, type RuleEvent }
+
+provide record ZoneTransition {
+  epochSeconds: Int64,
+  offsetSeconds: Number,
+  offsetMinutes: Number,
+  isDst: Bool,
+  abbrev: String,
+}
+
+provide record Tail {
+  lastYear: Number,
+  saveAtEnd: Number,
+  stdOffsetSeconds: Number,
+  format: String,
+  rules: List<Rule>,
+}
+
+provide record ZoneInfo {
+  name: String,
+  transitions: List<ZoneTransition>,
+  tail: Option<Tail>,
+}
+
+let table = TzTable.bytes
+
+let u8 = i => Uint8.toNumber(Bytes.getUint8(i, table))
+let u16 = i => Uint16.toNumber(Bytes.getUint16(i, table))
+let u32 = i => Uint32.toNumber(Bytes.getUint32(i, table))
+let i32 = i => Int32.toNumber(Bytes.getInt32(i, table))
+let i64 = i => Bytes.getInt64(i, table)
+
+let readString = (offset, len) =>
+  Bytes.toString(Bytes.slice(offset, len, table))
+
+let zoneCount = u32(0)
+let linkCount = u32(4)
+
+let zoneOffset = i => u32(8 + i * 4)
+let linkOffset = i => u32(8 + zoneCount * 4 + i * 4)
+
+let asciiLower = c => if (c >= 65 && c <= 90) c + 32 else c
+
+let bytesEqual = (start, len, name, ignoreCase) => {
+  if (len != String.length(name)) {
+    false
+  } else {
+    let mut ok = true
+    let mut i = 0
+    while (i < len && ok) {
+      let b = u8(start + i)
+      let c = String.charCodeAt(i, name)
+      let same = if (ignoreCase) asciiLower(b) == asciiLower(c) else b == c
+      if (!same) ok = false
+      i += 1
+    }
+    ok
+  }
+}
+
+let nameAt = off => {
+  let nameLen = u16(off)
+  readString(off + 2, nameLen)
+}
+
+let findNamedOffset = (count, offsetAt, name, ignoreCase) => {
+  let rec findNamedOffsetHelper = i => {
+    if (i >= count) {
+      None
+    } else {
+      let off = offsetAt(i)
+      if (bytesEqual(off + 2, u16(off), name, ignoreCase))
+        Some(off)
+      else
+        findNamedOffsetHelper(i + 1)
+    }
+  }
+  findNamedOffsetHelper(0)
+}
+
+let transitionOf = (epochSeconds, offsetSeconds, isDst, abbrev) => {
+  {
+    epochSeconds,
+    offsetSeconds,
+    offsetMinutes: Number.trunc(offsetSeconds / 60),
+    isDst,
+    abbrev,
+  }
+}
+
+let decodeTransitions = (start, n) => {
+  let mut items = []
+  let mut p = start
+  for (let mut i = 0; i < n; i += 1) {
+    let abbrevLen = u8(p + 13)
+    let offsetSeconds = i32(p + 8)
+    items = [
+      transitionOf(
+        i64(p),
+        offsetSeconds,
+        u8(p + 12) != 0,
+        readString(p + 14, abbrevLen)
+      ),
+      ...items
+    ]
+    p += 14 + abbrevLen
+  }
+  (List.reverse(items), p)
+}
+
+let decodeRule = p => {
+  let fromYear = i32(p)
+  let toYear = i32(p + 4)
+  let month = u8(p + 8)
+  let onKind = u8(p + 9)
+  let onDow = u8(p + 10)
+  let onDay = u8(p + 11)
+  let atSeconds = i32(p + 12)
+  let atKind = u8(p + 16)
+  let saveSeconds = i32(p + 17)
+  let isDst = u8(p + 21) != 0
+  let letterLen = u8(p + 22)
+  let letter = readString(p + 23, letterLen)
+  let rule = {
+    name: "",
+    fromYear,
+    toYear,
+    month,
+    onKind,
+    onDow,
+    onDay,
+    atSeconds,
+    atKind,
+    saveSeconds,
+    isDst,
+    letter,
+  }
+  (rule, p + 23 + letterLen)
+}
+
+let decodeTail = p => {
+  let count = u8(p)
+  if (count == 0) {
+    (None, p + 1)
+  } else {
+    let mut q = p + 1
+    let lastYear = i32(q)
+    let saveAtEnd = i32(q + 4)
+    let stdOffsetSeconds = i32(q + 8)
+    q += 12
+    let formatLen = u8(q)
+    let format = readString(q + 1, formatLen)
+    q += 1 + formatLen
+    let mut rules = []
+    for (let mut i = 0; i < count; i += 1) {
+      let (rule, next) = decodeRule(q)
+      rules = [rule, ...rules]
+      q = next
+    }
+    (
+      Some(
+        {
+          lastYear,
+          saveAtEnd,
+          stdOffsetSeconds,
+          format,
+          rules: List.reverse(rules),
+        },
+      ),
+      q,
+    )
+  }
+}
+
+let zoneInfoAt = off => {
+  let nameLen = u16(off)
+  let name = readString(off + 2, nameLen)
+  let transAt = off + 2 + nameLen
+  let (transitions, after) = decodeTransitions(transAt + 2, u16(transAt))
+  let (tail, _) = decodeTail(after)
+  { name, transitions, tail }
+}
+
+let linkDest = off => {
+  let destAt = off + 2 + u16(off)
+  nameAt(destAt)
+}
+
+let resolveName = name => {
+  let rec follow = (n, depth) => {
+    if (depth > 16) {
+      None
+    } else {
+      match (findNamedOffset(linkCount, linkOffset, n, false)) {
+        Some(off) => follow(linkDest(off), depth + 1),
+        None => Some(n),
+      }
+    }
+  }
+  follow(name, 0)
+}
+
+/**
+ * Finds the name as stored in the table (case-insensitive).
+ * 
+ * @param name: The name to find
+ * @returns: The name as stored in the table or `None` if the name is not found
+ * 
+ * @example
+ * assert canonicalName("US/Eastern") == Some("America/New_York")
+ */
+provide let canonicalName = name => {
+  match (findNamedOffset(zoneCount, zoneOffset, name, true)) {
+    Some(off) => Some(nameAt(off)),
+    None => {
+      match (findNamedOffset(linkCount, linkOffset, name, true)) {
+        Some(off) => resolveName(nameAt(off)),
+        None => None,
+      }
+    },
+  }
+}
+
+/**
+ * Finds the zone information for the given name (case-sensitive).
+ * 
+ * @param name: The name to find
+ * @returns: The zone information or `None` if the name is not found
+ * 
+ * @example
+ * findZone("US/Eastern") == Some({ name: "America/New_York", transitions: ... })
+ */
+provide let findZone = name => {
+  match (resolveName(name)) {
+    None => None,
+    Some(resolved) => {
+      match (findNamedOffset(zoneCount, zoneOffset, resolved, false)) {
+        None => None,
+        Some(off) => Some(zoneInfoAt(off)),
+      }
+    },
+  }
+}
+
+let rec lastTransition = xs => match (xs) {
+  [only] => only,
+  [_, ...rest] => lastTransition(rest),
+  [] => fail "empty transition list",
+}
+
+let tableTransition = (transitions: List<ZoneTransition>, epoch: Int64) => {
+  use Int64.{ (<=) as lte }
+  let rec go = (rest, best) => match (rest) {
+    [] => best,
+    [tr: ZoneTransition, ...xs] =>
+      if (lte(tr.epochSeconds, epoch)) go(xs, Some(tr)) else best,
+  }
+  go(transitions, None)
+}
+
+let eventTransition = (tail: Tail, ev: RuleEvent) => {
+  let offsetSeconds = tail.stdOffsetSeconds + ev.saveSeconds
+  transitionOf(
+    Int64.fromNumber(ev.epochSeconds),
+    offsetSeconds,
+    ev.isDst,
+    TzRules.formatAbbrev(tail.format, ev.letter, ev.isDst, offsetSeconds)
+  )
+}
+
+// Rules that still recur after the table. The save at the end of `lastYear`
+// repeats at the start of every later year when one cycle returns to it.
+let tailTransition = (tail: Tail, last: ZoneTransition, epoch: Int64) => {
+  use Int64.{ (<=) as lte, (>) as gt }
+  let year = TzRules.yearOfEpoch(Int64.toNumber(epoch))
+  if (year <= tail.lastYear) {
+    last
+  } else {
+    let probe = TzRules.projectRules(
+      tail.rules,
+      tail.stdOffsetSeconds,
+      tail.saveAtEnd,
+      tail.lastYear + 1,
+      tail.lastYear + 1
+    )
+    let mut endSave = tail.saveAtEnd
+    List.forEach((ev: RuleEvent) => {
+      endSave = ev.saveSeconds
+    }, probe)
+    let stable = endSave == tail.saveAtEnd
+    let fromYear = if (stable) {
+      let prev = year - 1
+      if (prev < tail.lastYear + 1) tail.lastYear + 1 else prev
+    } else {
+      tail.lastYear + 1
+    }
+    let events = TzRules.projectRules(
+      tail.rules,
+      tail.stdOffsetSeconds,
+      tail.saveAtEnd,
+      fromYear,
+      year + 1
+    )
+    let mut best = last
+    List.forEach((ev: RuleEvent) => {
+      let at = Int64.fromNumber(ev.epochSeconds)
+      if (gt(at, best.epochSeconds) && lte(at, epoch)) {
+        best = eventTransition(tail, ev)
+      }
+    }, events)
+    best
+  }
+}
+
+/**
+ * The transition in force at `epochSeconds`.
+ * Instants after the last transition follow the zone's recurring rules.
+ */
+provide let transitionAt = (info: ZoneInfo, epochSeconds: Int64) => {
+  use Int64.{ (>) as gt }
+  match (tableTransition(info.transitions, epochSeconds)) {
+    None => None,
+    Some(picked) => match (info.tail) {
+      None => Some(picked),
+      Some(tail) => {
+        let last = lastTransition(info.transitions)
+        if (gt(epochSeconds, last.epochSeconds)) {
+          Some(tailTransition(tail, last, epochSeconds))
+        } else {
+          Some(picked)
+        }
+      },
+    },
+  }
+}

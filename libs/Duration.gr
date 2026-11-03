@@ -1,0 +1,584 @@
+/**
+ * A duration consists of a calandar period (years, months, weeks, days) 
+ * and time span (hours, minutes, seconds, milliseconds, microseconds, nanoseconds).
+ */
+module Duration
+
+from "@std/int64" include Int64
+from "@std/number" include Number
+from "@std/string" include String
+from "@std/array" include Array
+from "@std/char" include Char
+from "./DateTimeError.gr" include DateTimeError
+
+from "./Period.gr" include Period
+use Period.{ type Period }
+
+from "./Span.gr" include Span
+use Span.{ type Span }
+
+/**
+ * Sign of a duration. Zero means every field is zero.
+ * A mixed-sign duration is invalid.
+ */
+provide enum Sign {
+  Positive,
+  Negative,
+  Zero,
+}
+
+/**
+ * Unit for rounding and totals.
+ */
+provide enum Unit {
+  Year,
+  Month,
+  Week,
+  Day,
+  Hour,
+  Minute,
+  Second,
+  Millisecond,
+  Microsecond,
+  Nanosecond,
+}
+
+/**
+ * A duration spanning calendar and time units.
+ */
+provide record Duration {
+  period: Period,
+  span: Span,
+  sign: Sign,
+}
+
+let _NANOS_PER_MICRO = 1_000L
+let _NANOS_PER_MILLI = 1_000_000L
+let _NANOS_PER_SECOND = 1_000_000_000L
+let _NANOS_PER_MINUTE = Int64.(*)(60L, _NANOS_PER_SECOND)
+let _NANOS_PER_HOUR = Int64.(*)(60L, _NANOS_PER_MINUTE)
+
+let computeSign = (period: Period, span: Span) => {
+  let hasPositive = period.years > 0
+    || period.months > 0
+    || period.weeks > 0
+    || period.days > 0
+    || span.hours > 0
+    || span.minutes > 0
+    || span.seconds > 0
+    || span.milliseconds > 0
+    || span.microseconds > 0
+    || span.nanoseconds > 0
+  let hasNegative = period.years < 0
+    || period.months < 0
+    || period.weeks < 0
+    || period.days < 0
+    || span.hours < 0
+    || span.minutes < 0
+    || span.seconds < 0
+    || span.milliseconds < 0
+    || span.microseconds < 0
+    || span.nanoseconds < 0
+  if (hasPositive && hasNegative) {
+    Err(DateTimeError.InvalidDuration("Mixed-sign duration fields"))
+  } else if (hasNegative) {
+    Ok(Negative)
+  } else if (hasPositive) {
+    Ok(Positive)
+  } else {
+    Ok(Zero)
+  }
+}
+
+/**
+ * Creates a duration.
+ * 
+ * @param years: The number of years
+ * @param months: The number of months
+ * @param weeks: The number of weeks
+ * @param days: The number of days
+ * @param hours: The number of hours
+ * @param minutes: The number of minutes
+ * @param seconds: The number of seconds
+ * @param milliseconds: The number of milliseconds
+ * @param microseconds: The number of microseconds
+ * @param nanoseconds: The number of nanoseconds
+ * @returns: The duration or an error if the fields are not integers or if the duration is mixed-sign
+ * 
+ * @example Duration.make(years=1, months=2, weeks=3, days=4, hours=5, minutes=6, seconds=7, milliseconds=8, microseconds=9, nanoseconds=10) == Ok({ period: { years: 1, months: 2, weeks: 3, days: 4 }, span: { hours: 5, minutes: 6, seconds: 7, milliseconds: 8, microseconds: 9, nanoseconds: 10 }, sign: Duration.Positive })
+ * @example Duration.make(years=-1, months=-2, weeks=-3, days=-4, hours=-5, minutes=-6, seconds=-7, milliseconds=-8, microseconds=-9, nanoseconds=-10) == Ok({ period: { years: -1, months: -2, weeks: -3, days: -4 }, span: { hours: -5, minutes: -6, seconds: -7, milliseconds: -8, microseconds: -9, nanoseconds: -10 }, sign: Duration.Negative })
+ */
+provide let make = (
+  years=0,
+  months=0,
+  weeks=0,
+  days=0,
+  hours=0,
+  minutes=0,
+  seconds=0,
+  milliseconds=0,
+  microseconds=0,
+  nanoseconds=0,
+) => {
+  if (
+    !Number.isInteger(years)
+    || !Number.isInteger(months)
+    || !Number.isInteger(weeks)
+    || !Number.isInteger(days)
+    || !Number.isInteger(hours)
+    || !Number.isInteger(minutes)
+    || !Number.isInteger(seconds)
+    || !Number.isInteger(milliseconds)
+    || !Number.isInteger(microseconds)
+    || !Number.isInteger(nanoseconds)
+  ) {
+    return Err(
+      DateTimeError.InvalidDuration("Duration fields must be integers"),
+    )
+  }
+  let period = { years, months, weeks, days }: Period
+  let span = {
+    hours,
+    minutes,
+    seconds,
+    milliseconds,
+    microseconds,
+    nanoseconds,
+  }: Span
+  return match (computeSign(period, span)) {
+    Ok(s) => Ok({ period, span, sign: s }),
+    Err(err) => Err(err),
+  }
+}
+
+/**
+ * Build a duration from a calendar period and a time span.
+ * 
+ * @param period: The calendar period
+ * @param span: The time span
+ * @returns: The duration or an error if the duration is mixed-sign
+ * 
+ * @example Duration.fromParts(period={ years: 1, months: 2, weeks: 3, days: 4 }, span={ hours: 5, minutes: 6, seconds: 7, milliseconds: 8, microseconds: 9, nanoseconds: 10 }) == Ok({ period: { years: 1, months: 2, weeks: 3, days: 4 }, span: { hours: 5, minutes: 6, seconds: 7, milliseconds: 8, microseconds: 9, nanoseconds: 10 }, sign: Duration.Positive })
+ */
+provide let fromParts = (period: Period, span: Span) => {
+  return match (computeSign(period, span)) {
+    Ok(s) => Ok({ period, span, sign: s }),
+    Err(err) => Err(err),
+  }
+}
+
+/**
+ * Build a duration from a calendar period.
+ * 
+ * @param period: The calendar period
+ * @returns: The duration with a zero time span or an error if the duration is mixed-sign
+ */
+provide let fromPeriod = (period: Period) => fromParts(period, Span.zero)
+
+/**
+ * Converts a duration to a calendar period.
+ * 
+ * @param d: The duration
+ * @returns: The calendar period or an error if the duration has a non-zero time span
+ */
+provide let toPeriod = (d: Duration) => {
+  if (!Span.isZero(d.span)) {
+    return Err(
+      DateTimeError.InvalidPeriod(
+        "Duration has time components; cannot convert to Period",
+      ),
+    )
+  }
+  return Ok(d.period)
+}
+
+/**
+ * Checks if the duration is time-only (has no calendar period).
+ * 
+ * @param d: The duration
+ * @returns: `true` if the duration is time-only, `false` otherwise
+ */
+provide let isTimeOnly = (d: Duration) => Period.isZero(d.period)
+
+/**
+ * Negates a duration.
+ * 
+ * @param d: The duration
+ * @returns: The negated duration
+ */
+provide let negate = (d: Duration) => {
+  {
+    period: Period.negate(d.period),
+    span: Span.negate(d.span),
+    sign: match (d.sign) {
+      Positive => Negative,
+      Negative => Positive,
+      Zero => Zero,
+    },
+  }
+}
+
+/**
+ * Takes the absolute value of a duration.
+ * 
+ * @param d: The duration
+ * @returns: The absolute value of the duration
+ */
+provide let abs = (d: Duration) => {
+  {
+    period: Period.abs(d.period),
+    span: Span.abs(d.span),
+    sign: if (d.sign == Zero) Zero else Positive,
+  }
+}
+
+/**
+ * Convert time-only duration fields to nanoseconds (Int64).
+ * 
+ * @param d: The duration
+ * @returns: The nanoseconds or an error if the duration is not time-only
+ * 
+ * @example
+ * match (Duration.make(hours=1, minutes=2, seconds=3)) {
+ *  Ok(datetime) => {
+ *    print(Duration.toTimeNanos(datetime)) // Ok(3723000000000L)
+ *  },
+ *  Err(err) => print(err),
+ * }
+ */
+provide let toTimeNanos = (d: Duration) => {
+  use Int64.{ (*), (+) }
+  if (!isTimeOnly(d)) {
+    return Err(
+      DateTimeError.InvalidDuration("toTimeNanos requires time-only duration"),
+    )
+  }
+  let s = d.span
+  let hours = Int64.fromNumber(s.hours) * _NANOS_PER_HOUR
+  let minutes = Int64.fromNumber(s.minutes) * _NANOS_PER_MINUTE
+  let seconds = Int64.fromNumber(s.seconds) * _NANOS_PER_SECOND
+  let millis = Int64.fromNumber(s.milliseconds) * _NANOS_PER_MILLI
+  let micros = Int64.fromNumber(s.microseconds) * _NANOS_PER_MICRO
+  let nanos = Int64.fromNumber(s.nanoseconds)
+
+  return Ok(hours + minutes + seconds + millis + micros + nanos)
+}
+
+/**
+ * Build a duration from nanoseconds.
+ * 
+ * @param nanos: The nanoseconds
+ * @returns: The duration
+ * 
+ * @example Duration.fromTimeNanos(3723000000000L) == { period: { years: 0, months: 0, weeks: 0, days: 0 }, span: { hours: 1, minutes: 2, seconds: 3, milliseconds: 0, microseconds: 0, nanoseconds: 0 }, sign: Duration.Positive }
+ */
+provide let fromTimeNanos = (nanos: Int64) => {
+  use Int64.{ (/), rem, (<), (-), (==) }
+  let signMul = if (nanos < 0L) -1 else 1
+  let mut n = if (nanos < 0L) 0L - nanos else nanos
+  let hours = Int64.toNumber(n / _NANOS_PER_HOUR)
+  n = rem(n, _NANOS_PER_HOUR)
+  let minutes = Int64.toNumber(n / _NANOS_PER_MINUTE)
+  n = rem(n, _NANOS_PER_MINUTE)
+  let seconds = Int64.toNumber(n / _NANOS_PER_SECOND)
+  n = rem(n, _NANOS_PER_SECOND)
+  let milliseconds = Int64.toNumber(n / _NANOS_PER_MILLI)
+  n = rem(n, _NANOS_PER_MILLI)
+  let microseconds = Int64.toNumber(n / _NANOS_PER_MICRO)
+  n = rem(n, _NANOS_PER_MICRO)
+  let nanoseconds = Int64.toNumber(n)
+  let sign = if (nanos < 0L) {
+    Negative
+  } else if (nanos == 0L) {
+    Zero
+  } else {
+    Positive
+  }
+
+  {
+    period: { years: 0, months: 0, weeks: 0, days: 0 },
+    span: {
+      hours: signMul * hours,
+      minutes: signMul * minutes,
+      seconds: signMul * seconds,
+      milliseconds: signMul * milliseconds,
+      microseconds: signMul * microseconds,
+      nanoseconds: signMul * nanoseconds,
+    },
+    sign,
+  }
+}
+
+let spill = (numer, len, multiplier) => {
+  use Int64.{ (*), (/), (%) }
+  let scale = Int64.fromNumber(10 ** len)
+  let prod = Int64.fromNumber(numer) * Int64.fromNumber(multiplier)
+  (Int64.toNumber(prod / scale), Int64.toNumber(prod % scale))
+}
+
+let fracToNanos = (numer, len) => {
+  use Int64.{ (*), (/) }
+  let scale = Int64.fromNumber(10 ** len)
+  let prod = Int64.fromNumber(numer) * _NANOS_PER_SECOND
+  Int64.toNumber(prod / scale)
+}
+
+/**
+ * Parse an ISO-8601 duration. A fraction is allowed on the smallest unit of time used.
+ * Designators are case-insensitive. `+` is accepted. `.` and `,` are both decimal separators.
+ * 
+ * @param raw: The ISO-8601 duration string
+ * @returns: The duration or an error if the string is not a valid ISO-8601 duration
+ * 
+ * @example Duration.parse("P1Y2M3W4D") == Ok({ period: { years: 1, months: 2, weeks: 3, days: 4 }, span: { hours: 0, minutes: 0, seconds: 0, milliseconds: 0, microseconds: 0, nanoseconds: 0 }, sign: Duration.Positive })
+ * @example Duration.parse("PT1H2M3S") == Ok({ period: { years: 0, months: 0, weeks: 0, days: 0 }, span: { hours: 1, minutes: 2, seconds: 3, milliseconds: 0, microseconds: 0, nanoseconds: 0 }, sign: Duration.Positive })
+ * @example Duration.parse("P1Y2M3W4DT1H2M3S") == Ok({ period: { years: 1, months: 2, weeks: 3, days: 4 }, span:  { hours: 1, minutes: 2, seconds: 3, milliseconds: 0, microseconds: 0, nanoseconds: 0 }, sign: Duration.Positive })
+ * @example Duration.parse("-P1Y2M3W4DT1H2M3S") == Ok({ period: { years: -1, months: -2, weeks: -3, days: -4 }, span:  { hours: -1, minutes: -2, seconds: -3, milliseconds: 0, microseconds: 0, nanoseconds: 0 }, sign: Duration.Negative })
+ */
+provide let parse = (raw: String) => {
+  let lead = String.explode(raw)
+  let leadLen = Array.length(lead)
+  let mut start = 0
+  let mut neg = false
+  if (leadLen > 0 && (lead[0] == '+' || lead[0] == '-')) {
+    neg = lead[0] == '-'
+    start = 1
+  }
+  if (start >= leadLen || Char.Ascii.toLowercase(lead[start]) != 'p') {
+    return Err(DateTimeError.Parse("Duration must start with P or -P"))
+  }
+  let body = String.slice(start + 1, raw)
+
+  let mut years = 0
+  let mut months = 0
+  let mut weeks = 0
+  let mut days = 0
+  let mut hours = 0
+  let mut minutes = 0
+  let mut seconds = 0
+  let mut nanos = 0
+  let mut inTime = false
+  let mut sawUnit = false
+  let mut lastRank = 0
+  let mut i = 0
+  let chars = String.explode(body)
+  let len = Array.length(chars)
+
+  let readNumber = startIdx => {
+    if (startIdx >= len || !Char.Ascii.isDigit(chars[startIdx])) {
+      return Err(DateTimeError.Parse("Expected number in duration"))
+    }
+    let mut j = startIdx
+    let mut sawSep = false
+    let mut scanning = true
+    while (scanning && j < len) {
+      if (Char.Ascii.isDigit(chars[j])) {
+        j += 1
+      } else if ((chars[j] == '.' || chars[j] == ',') && !sawSep) {
+        sawSep = true
+        j += 1
+      } else {
+        scanning = false
+      }
+    }
+    if (sawSep && (chars[j - 1] == '.' || chars[j - 1] == ',')) {
+      return Err(DateTimeError.Parse("Invalid fractional duration"))
+    }
+    let numStr = String.replaceAll(
+      ",",
+      ".",
+      String.slice(startIdx, end=j, body)
+    )
+    return Ok((numStr, j, sawSep))
+  }
+
+  let mut sawFrac = false
+
+  while (i < len) {
+    if (sawFrac) {
+      return Err(DateTimeError.Parse("Fraction must be on the smallest unit"))
+    } else if (Char.Ascii.toLowercase(chars[i]) == 't') {
+      if (inTime) {
+        return Err(DateTimeError.Parse("Repeated time designator"))
+      }
+      inTime = true
+      i += 1
+    } else {
+      match (readNumber(i)) {
+        Err(err) => return Err(err),
+        Ok((numStr, next, frac)) => {
+          if (next >= len) {
+            return Err(DateTimeError.Parse("Missing duration unit"))
+          }
+          let unit = Char.Ascii.toLowercase(chars[next])
+          i = next + 1
+          let rank = match (unit) {
+            'y' when !inTime => 1,
+            'm' when !inTime => 2,
+            'w' when !inTime => 3,
+            'd' when !inTime => 4,
+            'h' when inTime => 5,
+            'm' when inTime => 6,
+            's' when inTime => 7,
+            _ => 0,
+          }
+          if (rank == 0 || rank <= lastRank) {
+            return Err(DateTimeError.Parse("Invalid duration unit"))
+          }
+          lastRank = rank
+          if (frac && unit != 'h' && unit != 'm' && unit != 's') {
+            return Err(
+              DateTimeError.Parse(
+                "Fractional values only allowed for time units",
+              ),
+            )
+          }
+          if (frac && unit == 'm' && !inTime) {
+            return Err(
+              DateTimeError.Parse(
+                "Fractional values only allowed for time units",
+              ),
+            )
+          }
+          sawFrac = frac
+          let parts = String.split(".", numStr)
+          let whole = match (Number.parseInt(parts[0], 10)) {
+            Ok(v) => v,
+            Err(_) => return Err(DateTimeError.Parse("Invalid integer")),
+          }
+          let mut fracDigits = 0
+          let mut flen = 0
+          if (Array.length(parts) == 2) {
+            fracDigits = match (Number.parseInt(parts[1], 10)) {
+              Ok(v) => v,
+              Err(_) => return Err(DateTimeError.Parse("Invalid integer")),
+            }
+            flen = String.length(parts[1])
+            if (flen > 9) {
+              return Err(
+                DateTimeError.Parse("Fractional duration exceeds nine digits"),
+              )
+            }
+          }
+          match (unit) {
+            'y' => {
+              years = whole
+              sawUnit = true
+            },
+            'm' when !inTime => {
+              months = whole
+              sawUnit = true
+            },
+            'w' => {
+              weeks = whole
+              sawUnit = true
+            },
+            'd' => {
+              days = whole
+              sawUnit = true
+            },
+            'h' => {
+              hours = whole
+              sawUnit = true
+              if (frac) {
+                let (minAdd, remM) = spill(fracDigits, flen, 60)
+                let (secAdd, remS) = spill(remM, flen, 60)
+                minutes = minAdd
+                seconds = secAdd
+                nanos = fracToNanos(remS, flen)
+              }
+            },
+            'm' => {
+              minutes = whole
+              sawUnit = true
+              if (frac) {
+                let (secAdd, remS) = spill(fracDigits, flen, 60)
+                seconds = secAdd
+                nanos = fracToNanos(remS, flen)
+              }
+            },
+            's' => {
+              seconds = whole
+              sawUnit = true
+              if (frac) {
+                nanos = fracToNanos(fracDigits, flen)
+              }
+            },
+            _ => return Err(DateTimeError.Parse("Invalid duration unit")),
+          }
+        },
+      }
+    }
+  }
+
+  if (!sawUnit) {
+    return Err(DateTimeError.Parse("Duration must include a unit"))
+  }
+  let signMul = if (neg) -1 else 1
+  return make(
+    years=signMul * years,
+    months=signMul * months,
+    weeks=signMul * weeks,
+    days=signMul * days,
+    hours=signMul * hours,
+    minutes=signMul * minutes,
+    seconds=signMul * seconds,
+    nanoseconds=signMul * nanos
+  )
+}
+
+/**
+ * Convert a duration to an ISO-8601 duration string.
+ * 
+ * @param d: The duration
+ * @returns: The ISO-8601 duration string
+ *
+ */
+provide let toISOString = (d: Duration) => {
+  let neg = d.sign == Negative
+  let a = abs(d)
+  let p = a.period
+  let s = a.span
+  let mut out = if (neg) "-P" else "P"
+  if (p.years != 0) out = out ++ toString(p.years) ++ "Y"
+  if (p.months != 0) out = out ++ toString(p.months) ++ "M"
+  if (p.weeks != 0) out = out ++ toString(p.weeks) ++ "W"
+  if (p.days != 0) out = out ++ toString(p.days) ++ "D"
+  let hasTime = s.hours != 0
+    || s.minutes != 0
+    || s.seconds != 0
+    || s.milliseconds != 0
+    || s.microseconds != 0
+    || s.nanoseconds != 0
+  if (hasTime) {
+    out = out ++ "T"
+    if (s.hours != 0) out = out ++ toString(s.hours) ++ "H"
+    if (s.minutes != 0) out = out ++ toString(s.minutes) ++ "M"
+    let totalNanos = s.seconds * 1_000_000_000
+      + s.milliseconds * 1_000_000
+      + s.microseconds * 1_000
+      + s.nanoseconds
+    if (totalNanos != 0 || s.hours == 0 && s.minutes == 0) {
+      let whole = Number.floor(totalNanos / 1_000_000_000)
+      let frac = totalNanos % 1_000_000_000
+      if (frac == 0) {
+        out = out ++ toString(whole) ++ "S"
+      } else {
+        let mut f = toString(frac)
+        while (String.length(f) < 9) {
+          f = "0" ++ f
+        }
+        // trim trailing zeros
+        while (String.endsWith("0", f) && String.length(f) > 1) {
+          f = String.slice(0, end=String.length(f) - 1, f)
+        }
+        out = out ++ toString(whole) ++ "." ++ f ++ "S"
+      }
+    }
+  }
+  if (out == "P" || out == "-P") {
+    if (neg) "-PT0S" else "PT0S"
+  } else {
+    out
+  }
+}

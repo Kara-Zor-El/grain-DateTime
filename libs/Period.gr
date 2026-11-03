@@ -1,0 +1,58 @@
+/**
+ * Calendar-only period: years, months, weeks, days.
+ */
+module Period
+
+from "@std/number" include Number
+from "./DateTimeError.gr" include DateTimeError
+
+/**
+ * Calendar-only period (years, months, weeks, and days).
+ */
+provide record Period {
+  years: Number,
+  months: Number,
+  weeks: Number,
+  days: Number,
+}
+
+provide let make = (years=0, months=0, weeks=0, days=0) => {
+  if (
+    !Number.isInteger(years)
+    || !Number.isInteger(months)
+    || !Number.isInteger(weeks)
+    || !Number.isInteger(days)
+  ) {
+    return Err(DateTimeError.InvalidPeriod("Period fields must be integers"))
+  }
+  let hasPositive = years > 0 || months > 0 || weeks > 0 || days > 0
+  let hasNegative = years < 0 || months < 0 || weeks < 0 || days < 0
+
+  if (hasPositive && hasNegative) {
+    return Err(DateTimeError.InvalidPeriod("Mixed-sign period fields"))
+  }
+
+  return Ok({ years, months, weeks, days })
+}
+
+provide let isZero = (p: Period) => {
+  p.years == 0 && p.months == 0 && p.weeks == 0 && p.days == 0
+}
+
+provide let negate = (p: Period) => {
+  {
+    years: 0 - p.years,
+    months: 0 - p.months,
+    weeks: 0 - p.weeks,
+    days: 0 - p.days,
+  }
+}
+
+provide let abs = (p: Period) => {
+  {
+    years: Number.abs(p.years),
+    months: Number.abs(p.months),
+    weeks: Number.abs(p.weeks),
+    days: Number.abs(p.days),
+  }
+}

@@ -1,0 +1,643 @@
+/**
+ * Date: a proleptic Gregorian calendar date with no time and no zone.
+ * (proleptic means that we extend the system prior to 
+ * when the Gregorian calendar was adopted (before 1582))
+ *
+ * Month and day are 1-based. Monday is the first day of the week. Year 0
+ * exists and is 1 BCE.
+ * 
+ * Years run from `-999_999` through `999_999`. A year outside that is
+ * `OutOfRange` regardless of the overflow methodology used. 
+ * Th choice to extend time back this far is completely arbitrary and probably 
+ * not a good idea. Years prior to 1582 originally used the Julian calendar system
+ * (though the rollout was not universal, that was only the first time Gregorian had been used)
+ * Julian itself only began in 46 BC, so even if we used a mixed historical record,
+ * it would still be inaccurate. 
+ * 
+ * I do not suspect that people will be using this library to measure periods of time that far back,
+ * but if they do and run into any limitation with the range or historical accuracy, please 
+ * feel free to open an issue or submit a pull request. 
+ * (I would be very curious to know what you are working on.)
+ */
+module Date
+
+from "@std/number" include Number
+from "@std/string" include String
+from "@std/array" include Array
+from "./DateTimeError.gr" include DateTimeError
+from "./Period.gr" include Period
+use Period.{ type Period }
+from "./Duration.gr" include Duration
+from "./Iso.gr" include Iso
+
+/**
+ * A calendar date.
+ */
+provide record Date {
+  year: Number,
+  month: Number,
+  day: Number,
+}
+
+/**
+ * The minimum year supported by the Date type.
+ */
+provide let minYear = -999_999
+
+/**
+ * The maximum year supported by the Date type.
+ */
+provide let maxYear = 999_999
+
+let yearInRange = year => year >= minYear && year <= maxYear
+/**
+ * How out-of-range fields are handled. 
+ * 
+ * `Reject` refuses a field outside its range.
+ * `Constrain` clamps it into range without carrying.
+ */
+provide enum Overflow {
+  Constrain,
+  Reject,
+}
+
+/**
+ * A mapping and enum of the days of the week.
+ */
+provide module Weekday {
+  /**
+   * The days of the week.
+   */
+  provide enum Weekday {
+    Mon,
+    Tue,
+    Wed,
+    Thu,
+    Fri,
+    Sat,
+    Sun,
+  }
+
+  /**
+   * Convert a weekday to an ISO number: `1` for `Mon` through `7` for `Sun`.
+   * @param day: The weekday
+   * @returns: The ISO number
+   */
+  provide let toNumber = (day: Weekday) => match (day) {
+    Mon => 1,
+    Tue => 2,
+    Wed => 3,
+    Thu => 4,
+    Fri => 5,
+    Sat => 6,
+    Sun => 7,
+  }
+
+  /**
+   * Convert an ISO number to a weekday.
+   * @param n: The ISO number
+   * @returns: The weekday
+   */
+  provide let fromNumber = (n: Number) => match (n) {
+    1 => Ok(Mon),
+    2 => Ok(Tue),
+    3 => Ok(Wed),
+    4 => Ok(Thu),
+    5 => Ok(Fri),
+    6 => Ok(Sat),
+    7 => Ok(Sun),
+    _ => Err(DateTimeError.InvalidDate("ISO day of week out of range")),
+  }
+}
+
+/**
+ * ISO week-date. In the format of `YYYY-Www-D`.
+ * For more information, see section 5.2.4 of the ISO 8601:2019 standard
+ * or alternatively refer to the [Wikipedia article on ISO week dates](https://en.wikipedia.org/wiki/ISO_week_date)
+ */
+provide record IsoWeek {
+  year: Number,
+  week: Number,
+  day: Weekday.Weekday,
+}
+
+/**
+ * Checks if a year is a leap year.
+ * A year is a leap year if it is divisible by 4 but not by 100, unless it is also divisible by 400.
+ * 
+ * For more information, see section 3.1.1.21 of the ISO 8601:2019 standard
+ * or alternatively refer to the Gregorian calandar section of the [Wikipedia article on leap years](https://en.wikipedia.org/wiki/Leap_year)
+ * 
+ * @param year: The year
+ * @returns: `true` if the year is a leap year, `false` otherwise
+ */
+provide let isLeapYearNumber = year => {
+  year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+/**
+ * The number of days in a month.
+ * 
+ * Algorithm referenced from [Howard Hinnant's date_algorithms](https://howardhinnant.github.io/date_algorithms.html)
+ * 
+ * @param year: The year
+ * @param month: The month
+ * @returns: The number of days in the month
+ * 
+ * @example daysInMonthOf(2024, 2) // 29
+ * @example daysInMonthOf(2025, 2) // 28
+ */
+provide let daysInMonthOf = (year, month) => {
+  match (month) {
+    1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+    4 | 6 | 9 | 11 => 30,
+    2 => if (isLeapYearNumber(year)) 29 else 28,
+    _ => 0,
+  }
+}
+
+let epochDayOf = (year, month, day) => {
+  let y = if (month <= 2) year - 1 else year
+  let era = Number.floor(y / 400)
+  let yoe = y - era * 400
+  let m = month + (if (month > 2) -3 else 9)
+  let doy = Number.floor((153 * m + 2) / 5) + day - 1
+  let doe = yoe * 365 + Number.floor(yoe / 4) - Number.floor(yoe / 100) + doy
+  era * 146097 + doe - 719468
+}
+
+/**
+ * Convert a date to the number of days since the unix epoch (1970-01-01), negative if the date is before the epoch.
+ * 
+ * Algorithm referenced from [Howard Hinnant's date_algorithms](https://howardhinnant.github.io/date_algorithms.html)
+ *
+ * @param date: The date
+ * @returns: The number of days since the unix epoch
+ * 
+ * @example assert toEpochDay({ year: 2024, month: 1, day: 1 }) == 19723
+ */
+provide let toEpochDay = (date: Date) => {
+  epochDayOf(date.year, date.month, date.day)
+}
+
+/**
+ * Calendar date from an epoch day.
+ * 
+ * NOTE: As this function does not check if the epoch day is valid, it is on you to ensure the epoch day is valid.
+ * 
+ * Algorithm referenced from [Howard Hinnant's date_algorithms](https://howardhinnant.github.io/date_algorithms.html)
+ * 
+ * @param days: The epoch day
+ * @returns: The date
+ * 
+ * @example fromEpochDayUnchecked(19723) == { year: 2024, month: 1, day: 1 }: Date
+ */
+provide let fromEpochDayUnchecked = days => {
+  let z = days + 719468
+  let era = Number.floor(z / 146097)
+  let doe = z - era * 146097
+  let yoe = Number.floor(
+    (
+      doe
+      - Number.floor(doe / 1460)
+      + Number.floor(doe / 36524)
+      - Number.floor(doe / 146096)
+    )
+      / 365
+  )
+  let y = yoe + era * 400
+  let doy = doe - (365 * yoe + Number.floor(yoe / 4) - Number.floor(yoe / 100))
+  let mp = Number.floor((5 * doy + 2) / 153)
+  let day = doy - Number.floor((153 * mp + 2) / 5) + 1
+  let month = mp + (if (mp < 10) 3 else -9)
+  let year = y + (if (month <= 2) 1 else 0)
+  return { year, month, day }: Date
+}
+
+/**
+ * Calendar date from an epoch day.
+ * 
+ * Algorithm referenced from [Howard Hinnant's date_algorithms](https://howardhinnant.github.io/date_algorithms.html)
+ * 
+ * @param days: The epoch day
+ * @returns: The date
+ * 
+ * @example fromEpochDay(19723) == Ok({ year: 2024, month: 1, day: 1 }: Date)
+ */
+provide let fromEpochDay = days => {
+  if (!Number.isInteger(days)) {
+    return Err(DateTimeError.InvalidDate("Epoch day must be an integer"))
+  }
+  let date = fromEpochDayUnchecked(days)
+  if (!yearInRange(date.year)) {
+    return Err(DateTimeError.OutOfRange("Year out of range"))
+  }
+  return Ok(date)
+}
+
+/**
+ * Build a date from year, month, and day.
+ * 
+ * NOTE: Years run from minYear through maxYear. A year outside that is
+ * `OutOfRange` regardless of the overflow methodology used.
+ * Non-integer fields are `InvalidDate`. A month or day outside its range is
+ * `OutOfRange` when `overflow` is `Reject`.
+ * 
+ * @param year: The year
+ * @param month: The month
+ * @param day: The day
+ * @param overflow: How to handle out-of-range fields
+ * @returns: The date or an error
+ *
+ * @example make(2024, 1, 1) == Ok({ year: 2024, month: 1, day: 1 }: Date)
+ */
+provide let make = (year, month, day, overflow=Reject: Overflow) => {
+  if (
+    !Number.isInteger(year)
+    || !Number.isInteger(month)
+    || !Number.isInteger(day)
+  ) {
+    return Err(DateTimeError.InvalidDate("Date fields must be integers"))
+  }
+  if (!yearInRange(year)) {
+    return Err(DateTimeError.OutOfRange("Year out of range"))
+  }
+  return match (overflow) {
+    Reject => {
+      if (month < 1 || month > 12) {
+        return Err(DateTimeError.OutOfRange("Month out of range"))
+      }
+      let maxDay = daysInMonthOf(year, month)
+      if (day < 1 || day > maxDay) {
+        return Err(DateTimeError.OutOfRange("Day out of range for month"))
+      }
+      Ok({ year, month, day }: Date)
+    },
+    Constrain => {
+      let m = if (month < 1) {
+        1
+      } else if (month > 12) {
+        12
+      } else {
+        month
+      }
+      let maxDay = daysInMonthOf(year, m)
+      let d = if (day < 1) {
+        1
+      } else if (day > maxDay) {
+        maxDay
+      } else {
+        day
+      }
+      Ok({ year, month: m, day: d }: Date)
+    },
+  }
+}
+
+/**
+ * The number of days in a month.
+ * 
+ * @param date: The date
+ * @returns: The number of days in the month
+ * 
+ * @example daysInMonth({ year: 2024, month: 1, day: 1 }) == 31
+ */
+provide let daysInMonth = (date: Date) => daysInMonthOf(date.year, date.month)
+
+/**
+ * Checks if a year is a leap year.
+ * 
+ * @param date: The date
+ * @returns: `true` if the year is a leap year, `false` otherwise
+ * 
+ * @example isLeapYear({ year: 2024, month: 1, day: 1 }) == true
+ */
+provide let isLeapYear = (date: Date) => isLeapYearNumber(date.year)
+
+/**
+ * The number of days in a year.
+ * 
+ * @param date: The date
+ * @returns: The number of days in the year
+ * 
+ * @example daysInYear({ year: 2024, month: 1, day: 1 }) == 366
+ */
+provide let daysInYear = (date: Date) =>
+  if (isLeapYearNumber(date.year)) 366 else 365
+
+/**
+ * ISO day of week. `Weekday.toNumber` gives Monday = 1 through Sunday = 7.
+ * 
+ * @param date: The date
+ * @returns: The day of the week
+ * 
+ * @example weekday({ year: 2024, month: 1, day: 1 }) == Weekday.Mon
+ */
+provide let weekday = (date: Date) => {
+  let z = toEpochDay(date)
+  let w = (z + 3) % 7
+  let n = if (w < 0) w + 8 else w + 1
+  match (Weekday.fromNumber(n)) {
+    Ok(day) => day,
+    Err(_) => Weekday.Mon,
+  }
+}
+
+/**
+ * The day of the year.
+ * 
+ * @param date: The date
+ * @returns: The day of the year
+ * 
+ * @example dayOfYear({ year: 2024, month: 1, day: 1 }) == 1
+ */
+provide let dayOfYear = (date: Date) => {
+  toEpochDay(date) - epochDayOf(date.year, 1, 1) + 1
+}
+
+/**
+ * The day of the week as an ISO number.
+ * 
+ * @param date: The date
+ * @returns: The day of the week as an ISO number
+ * 
+ * @example dayNumber({ year: 2024, month: 1, day: 1 }) == 1
+ */
+let dayNumber = (date: Date) => Weekday.toNumber(weekday(date))
+
+/**
+ * ISO week-date year, week, and weekday.
+ * 
+ * @param date: The date
+ * @returns: The ISO week-date
+ * 
+ * @example isoWeek({ year: 2024, month: 1, day: 1 }) == { year: 2024, week: 1, day: Weekday.Mon }: IsoWeek
+ */
+provide let isoWeek = (date: Date) => {
+  let dow = dayNumber(date)
+  let thursday = fromEpochDayUnchecked(toEpochDay(date) + (4 - dow))
+  let year = thursday.year
+  let jan4 = { year, month: 1, day: 4 }: Date
+  let week1Thursday = fromEpochDayUnchecked(
+    toEpochDay(jan4) + (4 - dayNumber(jan4))
+  )
+  let week = Number.floor(
+    (toEpochDay(thursday) - toEpochDay(week1Thursday)) / 7
+  )
+    + 1
+  { year, week, day: weekday(date) }: IsoWeek
+}
+
+/**
+ * Date for an ISO week-date. Week 53 is rejected in years that do not have one.
+ * 
+ * @param year: The year
+ * @param week: The week
+ * @param day: The day of the week
+ * @returns: The date
+ * 
+ * @example fromIsoWeek(2024, 1, Weekday.Mon) == Ok({ year: 2024, month: 1, day: 1 }: Date)
+ */
+provide let fromIsoWeek = (year, week, day=Weekday.Mon: Weekday.Weekday) => {
+  if (!Number.isInteger(year) || !Number.isInteger(week)) {
+    return Err(DateTimeError.InvalidDate("ISO week fields must be integers"))
+  }
+  if (week < 1 || week > 53) {
+    return Err(DateTimeError.InvalidDate("ISO week out of range"))
+  }
+  let jan4 = { year, month: 1, day: 4 }: Date
+  let week1Monday = toEpochDay(jan4) - (dayNumber(jan4) - 1)
+  let epoch = week1Monday + (week - 1) * 7 + (Weekday.toNumber(day) - 1)
+  return match (fromEpochDay(epoch)) {
+    Err(err) => Err(err),
+    Ok(date) => {
+      let iso = isoWeek(date)
+      if (week == 53 && (iso.year != year || iso.week != week)) {
+        Err(
+          DateTimeError.InvalidDate("ISO week 53 does not exist in this year"),
+        )
+      } else {
+        Ok(date)
+      }
+    },
+  }
+}
+
+/**
+ * Convert a date to a ISO 8601 formatted string (YYYY-MM-DD)
+ * 
+ * @param date: The date
+ * @returns: The string
+ * 
+ * @example toString({ year: 2024, month: 1, day: 1 }) == "2024-01-01"
+ */
+provide let toString = (date: Date) => {
+  Iso.pad4(date.year)
+    ++ "-"
+    ++ Iso.pad2(date.month)
+    ++ "-"
+    ++ Iso.pad2(date.day)
+}
+
+/**
+ * Read a date: extended (`YYYY-MM-DD`) or basic (`YYYYMMDD`).
+ * While year is expected to be 4 digits, it can be longer.
+ * 
+ * @param text: The text
+ * @returns: The date
+ * 
+ * @example parse("2024-01-02") == Ok({ year: 2024, month: 1, day: 2 }: Date)
+ * @example parse("20240102") == Ok({ year: 2024, month: 1, day: 2 }: Date)
+ */
+provide let parse = (text: String) => {
+  let chars = String.explode(text)
+  let len = Array.length(chars)
+  match (Iso.readDate(text, chars, len, 0)) {
+    Err(err) => Err(err),
+    Ok((year, month, day, next)) => {
+      match (Iso.requireEnd(next, len)) {
+        Err(err) => Err(err),
+        Ok(_) => make(year, month, day),
+      }
+    },
+  }
+}
+
+/**
+ * Compare two dates.
+ * 
+ * @param a: The first date
+ * @param b: The second date
+ * @returns: The comparison result
+ * 
+ * @example compare({ year: 2024, month: 1, day: 1 }, { year: 2024, month: 1, day: 2 }) == -1
+ * @example compare({ year: 2024, month: 1, day: 2 }, { year: 2024, month: 1, day: 1 }) == 1
+ * @example compare({ year: 2024, month: 1, day: 1 }, { year: 2024, month: 1, day: 1 }) == 0
+ */
+provide let compare = (a: Date, b: Date) => {
+  let ad = toEpochDay(a)
+  let bd = toEpochDay(b)
+  if (ad == bd) {
+    0
+  } else if (ad < bd) {
+    -1
+  } else {
+    1
+  }
+}
+
+/**
+ * Calculate the difference between two dates.
+ * 
+ * TODO: Check if this is correct and how months should be handled (30 or 31 or by month)
+ * 
+ * @param a: The first date
+ * @param b: The second date
+ * @returns: The difference
+ * 
+ * @example diff({ year: 2024, month: 1, day: 1 }, { year: 2024, month: 1, day: 2 }) == -1
+ * @example diff({ year: 2024, month: 1, day: 2 }, { year: 2024, month: 1, day: 1 }) == 1
+ * @example diff({ year: 2024, month: 1, day: 1 }, { year: 2024, month: 1, day: 1 }) == 0
+*/
+provide let diff = (a: Date, b: Date, unit: Duration.Unit) => {
+  let ad = toEpochDay(a)
+  let bd = toEpochDay(b)
+  match (unit) {
+    Duration.Day => ad - bd,
+    Duration.Week => ad - bd / 7,
+    Duration.Month => ad - bd / 30,
+    Duration.Year => ad - bd / 365,
+    Duration.Hour => ad - bd * 24,
+    Duration.Minute => ad - bd * 24 * 60,
+    Duration.Second => ad - bd * 24 * 60 * 60,
+    Duration.Millisecond => ad - bd * 24 * 60 * 60 * 1000,
+    Duration.Microsecond => ad - bd * 24 * 60 * 60 * 1000 * 1000,
+    Duration.Nanosecond => ad - bd * 24 * 60 * 60 * 1000 * 1000 * 1000,
+  }
+}
+
+/**
+ * Add a period. Years and months move the year-month first and hold the
+ * day, which is then resolved in the new month based on `overflow`. 
+ * Weeks and days are added as exact days.
+ *
+ * @param date: The date
+ * @param period: The period
+ * @param overflow: How to handle out-of-range fields
+ * @returns: The date
+ *
+ * @throws Arithmetic: When the result is outside the year range, or `Reject` refuses the day
+ *
+ * @example { year: 2024, month: 1, day: 1 } + { years: 1, months: 1, weeks: 0, days: 1 } == { year: 2025, month: 2, day: 2 }: Date
+ */
+provide let (+) = (date: Date, period: Period, overflow=Constrain: Overflow) => {
+  use Number.{ (*) }
+  let totalMonths = date.month - 1 + period.months + period.years * 12
+  let monthCarry = Number.floor(totalMonths / 12)
+  let baseYear = date.year + monthCarry
+  let mut baseMonth = totalMonths % 12
+  if (baseMonth < 0) baseMonth += 12
+  baseMonth += 1
+  let maxDay = daysInMonthOf(baseYear, baseMonth)
+  let day = match (overflow) {
+    Constrain => Number.min(date.day, maxDay),
+    Reject => {
+      if (date.day > maxDay) {
+        throw DateTimeError.Arithmetic("Day out of range after period add")
+      }
+      date.day
+    },
+  }
+  let baseDate = { year: baseYear, month: baseMonth, day }: Date
+  let shifted = toEpochDay(baseDate) + period.weeks * 7 + period.days
+
+  match (fromEpochDay(shifted)) {
+    Ok(added) => added,
+    Err(err) => {
+      let msg = match (err) {
+        DateTimeError.OutOfRange(msg) => msg,
+        DateTimeError.InvalidDate(msg) => msg,
+        _ => "Date arithmetic failed",
+      }
+      throw DateTimeError.Arithmetic(msg)
+    },
+  }
+}
+
+/**
+ * Subtract a period.
+ * 
+ * @param date: The date
+ * @param period: The period
+ * @param overflow: How to handle out-of-range fields
+ * @returns: The date
+ * 
+ * @throws Arithmetic: When the result is outside the year range, or `Reject` refuses the day
+ * 
+ * @example { year: 2024, month: 1, day: 1 } - { years: 1, months: 1, weeks: 0, days: 1 } == { year: 2022, month: 11, day: 30 }: Date
+ */
+provide let (-) = (date: Date, period: Period, overflow=Constrain: Overflow) => {
+  (+)(date, Period.negate(period), overflow=overflow)
+}
+
+/**
+ * Check if two dates are equal.
+ * 
+ * @param a: The first date
+ * @param b: The second date
+ * @returns: `true` if the dates are equal, `false` otherwise
+ * 
+ * @example { year: 2024, month: 1, day: 1 } == { year: 2024, month: 1, day: 1 } == true
+ * @example { year: 2024, month: 1, day: 1 } == { year: 2024, month: 1, day: 2 } == false
+ */
+provide let (==) = (a: Date, b: Date) => {
+  a.year == b.year && a.month == b.month && a.day == b.day
+}
+
+/**
+ * Check if a date is less than another date.
+ * 
+ * @param a: The first date
+ * @param b: The second date
+ * @returns: `true` if the date is less than the other date, `false` otherwise
+ * 
+ * @example { year: 2024, month: 1, day: 1 } < { year: 2024, month: 1, day: 2 } == true
+ * @example { year: 2024, month: 1, day: 2 } < { year: 2024, month: 1, day: 1 } == false
+ */
+provide let (<) = (a: Date, b: Date) => compare(a, b) < 0
+
+/**
+ * Check if a date is less than or equal to another date.
+ * 
+ * @param a: The first date
+ * @param b: The second date
+ * @returns: `true` if the date is less than or equal to the other date, `false` otherwise
+ * 
+ * @example { year: 2024, month: 1, day: 1 } <= { year: 2024, month: 1, day: 2 } == true
+ * @example { year: 2024, month: 1, day: 2 } <= { year: 2024, month: 1, day: 1 } == false
+ */
+provide let (<=) = (a: Date, b: Date) => compare(a, b) <= 0
+
+/**
+ * Check if a date is greater than another date.
+ * 
+ * @param a: The first date
+ * @param b: The second date
+ * @returns: `true` if the date is greater than the other date, `false` otherwise
+ * 
+ * @example { year: 2024, month: 1, day: 2 } > { year: 2024, month: 1, day: 1 } == true
+ * @example { year: 2024, month: 1, day: 1 } > { year: 2024, month: 1, day: 2 } == false
+ */
+provide let (>) = (a: Date, b: Date) => compare(a, b) > 0
+
+/**
+ * Check if a date is greater than or equal to another date.
+ * 
+ * @param a: The first date
+ * @param b: The second date
+ * @returns: `true` if the date is greater than or equal to the other date, `false` otherwise
+ * 
+ * @example { year: 2024, month: 1, day: 2 } >= { year: 2024, month: 1, day: 1 } == true
+ * @example { year: 2024, month: 1, day: 1 } >= { year: 2024, month: 1, day: 2 } == false
+ */
+provide let (>=) = (a: Date, b: Date) => compare(a, b) >= 0

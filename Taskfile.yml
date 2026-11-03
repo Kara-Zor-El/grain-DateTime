@@ -1,0 +1,109 @@
+# https://taskfile.dev
+
+version: '3'
+
+tasks:
+  default:
+    cmds:
+      - task: format
+      - task: compile
+      - task: test
+    silent: true
+
+  download:
+    desc: Download IANA tzdb files into libs/tzdata
+    vars:
+      URL: https://data.iana.org/time-zones/tzdata-latest.tar.gz
+      FILES: >-
+        africa antarctica asia australasia europe
+        northamerica southamerica etcetera backward
+        version leap-seconds.list
+    cmds:
+      - mkdir -p libs/tzdata
+      - curl -fsSL "{{.URL}}" | tar -xzf - -C libs/tzdata {{.FILES}}
+
+  format:
+    cmds:
+      - grain format . -o .
+
+  compile:
+    desc: Compile the DateTime library
+    vars:
+      Files: [
+        "libs/Date.gr",
+        "libs/DateTime.gr",
+        "libs/DateTimeError.gr",
+        "libs/Duration.gr",
+        "libs/Interval.gr",
+        "libs/Iso.gr",
+        "libs/Instant.gr",
+        "libs/LeapSeconds.gr",
+        "libs/Period.gr",
+        "libs/Span.gr",
+        "libs/System.gr",
+        "libs/Time.gr",
+        "libs/TimeZone.gr",
+        "libs/TzDatabase.gr",
+      ]
+    cmds:
+      - for: {var: Files }
+        cmd: grain compile {{.ITEM}} {{.CLI_ARGS}}
+
+  compile:release:
+    desc: Compile the DateTime library for release
+    cmds:
+      - task: compile
+        vars:
+          CLI_ARGS: --release --elide-type-info
+      - echo "Release wasm sizes:"
+      - wc -c target/release/*.wasm | sort -n
+
+  codegen:tz:
+    desc: Generate libs/generated/*.gr and the IANA enum block in libs/TimeZone.gr
+    cmds:
+      - task: download
+      - mkdir -p libs/generated
+      - grain --dir=./ scripts/TzCodegen.gr -- libs/tzdata libs/generated/TzTable.gr libs/TimeZone.gr
+      - grain --dir=./ scripts/LeapCodegen.gr -- libs/tzdata libs/generated/LeapTable.gr
+      - task: format
+
+  codegen:zdump:
+    desc: Regenerate zdump tests
+    cmds:
+      - node scripts/gen_zdump_tests.mjs
+      - grain format test/Zdump.test.gr -o test/Zdump.test.gr
+
+  codegen:temporal:
+    desc: Regenerate Temporal tests
+    cmds:
+      - node scripts/gen_temporal_tests.mjs
+      - grain format test/Temporal.test.gr -o test/Temporal.test.gr
+  
+  codegen:
+    desc: Generate all the codegen files
+    cmds:
+      - task: codegen:tz
+      - task: codegen:zdump
+      - task: codegen:temporal
+
+  test:
+    desc: Run the test suites
+    vars:
+      Tests: [
+        "DateTime.test.gr",
+        "Zdump.test.gr",
+        "Temporal.test.gr",
+      ]
+    cmds:
+      - for: {var: Tests}
+        cmd: grain test/{{.ITEM}}
+
+  doc:
+    cmds:
+      - grain doc . -o .
+
+  clean:
+    desc: Clean the build artifacts
+    cmds:
+      - rm -rf target
+      - rm -rf libs/*.md
