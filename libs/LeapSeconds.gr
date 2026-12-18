@@ -19,6 +19,7 @@ from "./Date.gr" include Date
 from "./Instant.gr" include Instant
 from "./Time.gr" include Time
 from "./generated/LeapTable.gr" include LeapTable
+use Date.{ (==) }
 
 /**
  * One leap second. Date is the UTC day that ends in it. Delta is `+1`
@@ -42,10 +43,6 @@ provide let table: List<Leap> = List.map(
 
 // 1972-01-01T00:00:00Z in whole seconds since the Unix epoch.
 let startSeconds = 63_072_000
-
-let sameDate = (a: Date.Date, b: Date.Date) => {
-  a.year == b.year && a.month == b.month && a.day == b.day
-}
 
 /**
  * TAI−UTC in seconds at an instant on or after 1972-01-01T00:00:00Z.
@@ -86,7 +83,7 @@ provide let taiMinusUtc = (instant: Instant.Instant) => {
  * @returns: True if the date ends in an inserted 23:59:60, false otherwise
  */
 provide let hasInsertion = (date: Date.Date) => {
-  List.some((leap: Leap) => sameDate(leap.date, date) && leap.delta > 0, table)
+  List.some((leap: Leap) => leap.date == date && leap.delta > 0, table)
 }
 
 /**
@@ -96,7 +93,7 @@ provide let hasInsertion = (date: Date.Date) => {
  * @returns: True if the date skips 23:59:59, false otherwise
  */
 provide let hasDeletion = (date: Date.Date) => {
-  List.some((leap: Leap) => sameDate(leap.date, date) && leap.delta < 0, table)
+  List.some((leap: Leap) => leap.date == date && leap.delta < 0, table)
 }
 
 /**

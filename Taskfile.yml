@@ -44,6 +44,7 @@ tasks:
         "libs/Time.gr",
         "libs/TimeZone.gr",
         "libs/TzDatabase.gr",
+        "libs/TzRules.gr",
       ]
     cmds:
       - for: {var: Files }

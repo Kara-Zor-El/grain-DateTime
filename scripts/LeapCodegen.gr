@@ -42,9 +42,9 @@ let parseRows = (text: String) => {
   let mut rows = []
   Array.forEach(line => {
     let trimmed = String.replaceAll("\t", " ", line)
-    if (String.length(trimmed) > 0 && !String.startsWith("#", trimmed)) {
+    if (!String.isEmpty(trimmed) && !String.startsWith("#", trimmed)) {
       let tokens = List.filter(
-        t => String.length(t) > 0,
+        t => !String.isEmpty(t),
         Array.toList(String.split(" ", trimmed))
       )
       match (tokens) {
@@ -72,43 +72,42 @@ record Leap {
 // TODO: While this logic is correct, is it really worth it? We are getting the official list anyways and if somebody chose to
 // supply bad data, maybe we shouldn't enforce rules on them.
 let toLeaps = (rows: List<Row>) => {
-  match (rows) {
-    [] => fail "leap-seconds.list has no data rows",
-    [first, ...rest] => {
-      if (first.ntp != startNtp || first.taiMinusUtc != startTaiMinusUtc) {
-        fail "first row must be 10 seconds at 1972-01-01"
-      }
-      let mut prevNtp = first.ntp
-      let mut prevTai = first.taiMinusUtc
-      let mut leaps = []
-      List.forEach((row: Row) => {
-        if (row.ntp <= prevNtp) fail "leap-seconds rows are out of order"
-        let unix = row.ntp - ntpToUnix
-        if (unix % secondsPerDay != 0) {
-          fail "leap second takes effect off midnight: " ++ toString(row.ntp)
-        }
-        let delta = row.taiMinusUtc - prevTai
-        if (delta != 1 && delta != -1) {
-          fail "TAI-UTC changed by "
-            ++ toString(delta)
-            ++ " at "
-            ++ toString(row.ntp)
-        }
-        // The leap second ends the day before the new value takes effect.
-        match (Date.fromEpochDay(Number.floor(unix / secondsPerDay) - 1)) {
-          Err(_) => fail "leap date out of range",
-          Ok(date) =>
-            leaps = [
-              { year: date.year, month: date.month, day: date.day, delta }: Leap,
-              ...leaps
-            ],
-        }
-        prevNtp = row.ntp
-        prevTai = row.taiMinusUtc
-      }, rest)
-      List.reverse(leaps)
-    },
+  let rows = Array.fromList(rows)
+  if (Array.length(rows) == 0) {
+    fail "leap-seconds.list has no data rows"
   }
+  let first = rows[0]
+  if (first.ntp != startNtp || first.taiMinusUtc != startTaiMinusUtc) {
+    fail "first row must be 10 seconds at 1972-01-01"
+  }
+  let mut prevNtp = first.ntp
+  let mut prevTai = first.taiMinusUtc
+  let mut leaps = []
+  Array.forEach(row => {
+    if (row.ntp <= prevNtp) fail "leap-seconds rows are out of order"
+    let unix = row.ntp - ntpToUnix
+    if (unix % secondsPerDay != 0) {
+      fail "leap second takes effect off midnight: " ++ toString(row.ntp)
+    }
+    let delta = row.taiMinusUtc - prevTai
+    if (delta != 1 && delta != -1) {
+      fail "TAI-UTC changed by "
+        ++ toString(delta)
+        ++ " at "
+        ++ toString(row.ntp)
+    }
+    match (Date.fromEpochDay(Number.floor(unix / secondsPerDay) - 1)) {
+      Err(_) => fail "leap date out of range",
+      Ok(date) =>
+        leaps = [
+          { year: date.year, month: date.month, day: date.day, delta }: Leap,
+          ...leaps
+        ],
+    }
+    prevNtp = row.ntp
+    prevTai = row.taiMinusUtc
+  }, Array.slice(1, rows))
+  List.reverse(leaps)
 }
 
 let renderLeap = (leap: Leap) => {
@@ -161,10 +160,11 @@ let readFile = (path: String) => {
 match (Process.argv()) {
   Err(err) => fail "argv error: " ++ toString(err),
   Ok(args) => {
-    let mut tzDir = "libs/tzdata"
-    let mut outPath = "libs/generated/LeapTable.gr"
-    if (Array.length(args) >= 2) tzDir = args[1]
-    if (Array.length(args) >= 3) outPath = args[2]
+    let tzDir = if (Array.length(args) >= 2) args[1] else "libs/tzdata"
+    let outPath = if (Array.length(args) >= 3)
+      args[2]
+    else
+      "libs/generated/LeapTable.gr"
     let version = String.replaceAll("\n", "", readFile(tzDir ++ "/VERSION"))
     let leaps = toLeaps(parseRows(readFile(tzDir ++ "/leap-seconds.list")))
     print("leap seconds=" ++ toString(List.length(leaps)))

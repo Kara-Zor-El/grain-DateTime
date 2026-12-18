@@ -116,7 +116,7 @@ UTC instant of a rule (or an UNTIL field) in `year`.
 
 ```grain
 projectRules:
-  (rules: List<Rule>, stdOffset: Number, initialSave: Number,
+  (rules: Array<Rule>, stdOffset: Number, initialSave: Number,
    fromYear: Number, toYear: Number) => List<RuleEvent>
 ```
 

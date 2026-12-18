@@ -3,9 +3,11 @@
  */
 module TzExpand
 
+from "@std/array" include Array
 from "@std/list" include List
 from "@std/option" include Option
 from "@std/string" include String
+from "@std/number" include Number
 from "./TzParse.gr" include TzParse
 use TzParse.{ type ZoneLine, type Until }
 from "../libs/TzRules.gr" include TzRules
@@ -26,7 +28,7 @@ provide record Tail {
   saveAtEnd: Number,
   stdOffsetSeconds: Number,
   format: String,
-  rules: List<Rule>,
+  rules: Array<Rule>,
 }
 
 provide record ZoneData {
@@ -39,26 +41,17 @@ let transition = (epochSeconds, offsetSeconds, isDst, abbrev) => {
   { epochSeconds, offsetSeconds, isDst, abbrev }
 }
 
-let letterOf = opt => match (opt) {
-  Some(s) => s,
-  None => "",
+// Equal epochs keep the original order, which `dedupe` uses when it replaces.
+let sortTransitions = trs => {
+  let tagged = List.mapi((tr, i) => (i, tr), trs)
+  let sorted = List.sort(compare=((ia, a), (ib, b)) => {
+    Number.clamp(
+      { rangeStart: -1, rangeEnd: 1 },
+      compare(a.epochSeconds, b.epochSeconds)
+    )
+  }, tagged)
+  List.map(((_, tr)) => tr, sorted)
 }
-
-let isNone = opt => match (opt) {
-  None => true,
-  Some(_) => false,
-}
-
-let rec insert = (tr, xs) => match (xs) {
-  [] => [tr],
-  [x, ...rest] => if (tr.epochSeconds < x.epochSeconds) {
-    [tr, x, ...rest]
-  } else {
-    [x, ...insert(tr, rest)]
-  },
-}
-
-let sortTransitions = trs => List.reduce((acc, tr) => insert(tr, acc), [], trs)
 
 let sameType = (a, b) =>
   a.offsetSeconds == b.offsetSeconds
@@ -69,48 +62,43 @@ let sameType = (a, b) =>
 // type replaces the previous one, so a standard-offset change and a rule at
 // the same clock time become one transition (Argentina 1999-10-03).
 let dedupe = trs => {
-  let mut acc = []
+  let mut acc = [>]
   List.forEach(tr => {
-    match (acc) {
-      [] => acc = [tr],
-      [prev, ...older] => {
-        let folded = match (older) {
-          [before, ..._] => {
-            let localTr = tr.epochSeconds + prev.offsetSeconds
-            let localPrev = prev.epochSeconds + before.offsetSeconds
-            tr.epochSeconds > prev.epochSeconds && localTr <= localPrev
-          },
-          [] => false,
-        }
-        if (folded) {
-          match (older) {
-            [before, ...rest] => if (sameType(tr, before)) {
-              acc = [before, ...rest]
-            } else {
-              acc = [
-                transition(
-                  prev.epochSeconds,
-                  tr.offsetSeconds,
-                  tr.isDst,
-                  tr.abbrev
-                ),
-                before,
-                ...rest
-              ]
-            },
-            [] => acc = [tr],
-          }
-        } else if (tr.epochSeconds == prev.epochSeconds) {
-          acc = [tr, ...older]
-        } else if (sameType(tr, prev)) {
-          void
+    let n = Array.length(acc)
+    if (n == 0) {
+      acc = [> tr]
+    } else {
+      let prev = acc[n - 1]
+      let folded = if (n >= 2) {
+        let before = acc[n - 2]
+        let localTr = tr.epochSeconds + prev.offsetSeconds
+        let localPrev = prev.epochSeconds + before.offsetSeconds
+        tr.epochSeconds > prev.epochSeconds && localTr <= localPrev
+      } else {
+        false
+      }
+      if (folded) {
+        let before = acc[n - 2]
+        if (sameType(tr, before)) {
+          acc = Array.slice(0, end=n - 1, acc)
         } else {
-          acc = [tr, ...acc]
+          acc[n - 1] = transition(
+            prev.epochSeconds,
+            tr.offsetSeconds,
+            tr.isDst,
+            tr.abbrev
+          )
         }
-      },
+      } else if (tr.epochSeconds == prev.epochSeconds) {
+        acc[n - 1] = tr
+      } else if (sameType(tr, prev)) {
+        void
+      } else {
+        acc = Array.append(acc, [> tr])
+      }
     }
   }, trs)
-  List.reverse(acc)
+  Array.toList(acc)
 }
 
 let untilEpoch = (u: Until, std, save) =>
@@ -139,7 +127,7 @@ let fixedSave = raw => {
   }
 }
 
-let expandZone = (lines: List<ZoneLine>, allRules: List<Rule>, lastYear) => {
+let expandZone = (lines: List<ZoneLine>, allRules: Array<Rule>, lastYear) => {
   let mut cursor = TzRules.beforeAll
   let mut out = []
   let mut tail = None
@@ -161,12 +149,12 @@ let expandZone = (lines: List<ZoneLine>, allRules: List<Rule>, lastYear) => {
         }
       },
       None => {
-        let rs = List.filter((r: Rule) => r.name == line.rules, allRules)
-        if (List.isEmpty(rs)) {
+        let rs = Array.filter((r: Rule) => r.name == line.rules, allRules)
+        if (Array.length(rs) == 0) {
           fail "unknown rules " ++ line.rules ++ " for " ++ line.name
         }
         let mut projFrom = TzRules.maxYear
-        List.forEach((r: Rule) => {
+        Array.forEach((r: Rule) => {
           if (r.fromYear < projFrom) projFrom = r.fromYear
         }, rs)
         let projTo = if (last) {
@@ -200,13 +188,13 @@ let expandZone = (lines: List<ZoneLine>, allRules: List<Rule>, lastYear) => {
                 Some(u) => ev.epochSeconds >= untilEpoch(u, std, save),
               }
               if (past) {
-                if (useStart && isNone(startLetter) && off == startOff) {
+                if (useStart && Option.isNone(startLetter) && off == startOff) {
                   startLetter = Some(ev.letter)
                 }
                 stop = true
               } else {
                 rest = xs
-                if (index == 0 && !ev.isDst && isNone(defaultLetter)) {
+                if (index == 0 && !ev.isDst && Option.isNone(defaultLetter)) {
                   defaultLetter = Some(ev.letter)
                   defaultSave = ev.saveSeconds
                 }
@@ -217,7 +205,7 @@ let expandZone = (lines: List<ZoneLine>, allRules: List<Rule>, lastYear) => {
                   startOff = off
                   startLetter = Some(ev.letter)
                 } else {
-                  if (useStart && isNone(startLetter) && startOff == off) {
+                  if (useStart && Option.isNone(startLetter) && startOff == off) {
                     startLetter = Some(ev.letter)
                   }
                   let abbr = TzRules.formatAbbrev(
@@ -240,7 +228,7 @@ let expandZone = (lines: List<ZoneLine>, allRules: List<Rule>, lastYear) => {
           let isDst = startOff != std
           let abbr = TzRules.formatAbbrev(
             line.format,
-            letterOf(startLetter),
+            Option.unwrapWithDefault("", startLetter),
             isDst,
             startOff
           )
@@ -251,7 +239,7 @@ let expandZone = (lines: List<ZoneLine>, allRules: List<Rule>, lastYear) => {
           let isDst = off != std
           let abbr = TzRules.formatAbbrev(
             line.format,
-            letterOf(defaultLetter),
+            Option.unwrapWithDefault("", defaultLetter),
             isDst,
             off
           )
@@ -262,8 +250,8 @@ let expandZone = (lines: List<ZoneLine>, allRules: List<Rule>, lastYear) => {
           None => void,
         }
         if (last) {
-          let ongoing = List.filter((r: Rule) => r.toYear > lastYear, rs)
-          if (!List.isEmpty(ongoing)) {
+          let ongoing = Array.filter((r: Rule) => r.toYear > lastYear, rs)
+          if (Array.length(ongoing) > 0) {
             tail = Some(
               {
                 lastYear,
@@ -325,9 +313,10 @@ provide let expand = (items: List<TzParse.TzItem>) => {
   }, lines)
   names = List.reverse(names)
 
+  let ruleArr = Array.fromList(rules)
   let zones = List.map(name => {
     let zoneLines = List.filter((z: ZoneLine) => z.name == name, lines)
-    let (transitions, tail) = expandZone(zoneLines, rules, lastYear)
+    let (transitions, tail) = expandZone(zoneLines, ruleArr, lastYear)
     { name, transitions, tail }
   }, names)
   (zones, links)

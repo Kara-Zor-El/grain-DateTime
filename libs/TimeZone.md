@@ -182,7 +182,7 @@ The offset of a fixed or UTC zone, in minutes east of UTC.
 ### TimeZone.**knownOffsets**
 
 ```grain
-knownOffsets: (zone: TimeZone) => List<Number>
+knownOffsets: (zone: TimeZone) => Array<Number>
 ```
 
 Offsets (minutes east of UTC) this zone has used. Fixed zones return one.
@@ -191,7 +191,7 @@ A second-level offset is truncated toward zero.
 ### TimeZone.**knownOffsetSeconds**
 
 ```grain
-knownOffsetSeconds: (zone: TimeZone) => List<Number>
+knownOffsetSeconds: (zone: TimeZone) => Array<Number>
 ```
 
 Offsets in seconds east of UTC this zone has used. Fixed zones return one.

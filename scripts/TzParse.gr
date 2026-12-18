@@ -155,14 +155,15 @@ provide let parseOffsetSeconds = raw => {
 let parseSave = raw => {
   let mut body = raw
   let mut forced = None
-  if (String.length(body) > 0) {
-    let last = String.slice(String.length(body) - 1, body)
+  if (!String.isEmpty(body)) {
+    let bodylen = String.length(body)
+    let last = String.slice(bodylen - 1, body)
     if (last == "d" || last == "D") {
       forced = Some(true)
-      body = String.slice(0, end=String.length(body) - 1, body)
+      body = String.slice(0, end=bodylen - 1, body)
     } else if (last == "s" || last == "S") {
       forced = Some(false)
-      body = String.slice(0, end=String.length(body) - 1, body)
+      body = String.slice(0, end=bodylen - 1, body)
     }
   }
   match (parseOffsetSeconds(body)) {
@@ -193,8 +194,9 @@ let parseYear = raw => {
 let parseAt = raw => {
   let mut s = raw
   let mut kind = TzRules.clockWall
-  if (String.length(s) > 0) {
-    let last = String.slice(String.length(s) - 1, s)
+  if (!String.isEmpty(s)) {
+    let slen = String.length(s)
+    let last = String.slice(slen - 1, s)
     let lower = String.toAsciiLowercase(last)
     if (
       lower == "s"
@@ -203,7 +205,7 @@ let parseAt = raw => {
       || lower == "g"
       || lower == "z"
     ) {
-      s = String.slice(0, end=String.length(s) - 1, s)
+      s = String.slice(0, end=slen - 1, s)
       kind = if (lower == "s") {
         TzRules.clockStandard
       } else if (lower == "w") {
@@ -349,13 +351,13 @@ let zoneOf = (name, stdoff, rules, format, untilFields) => {
 provide let parseLine = (line: String) => {
   let split = String.split("#", line)
   let cleaned = String.trim(split[0])
-  if (String.length(cleaned) == 0) {
+  if (String.isEmpty(cleaned)) {
     return None
   }
   let fields = splitFields(cleaned)
   return match (fields) {
     ["Rule", name, fromY, toY, typeCol, mon, on, at, save, letter, ..._] => {
-      if (typeCol != "") {
+      if (!String.isEmpty(typeCol)) {
         fail "unsupported rule type"
       }
       match (

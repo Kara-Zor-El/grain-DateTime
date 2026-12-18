@@ -27,7 +27,7 @@ record Tail {
   saveAtEnd: Number,
   stdOffsetSeconds: Number,
   format: String,
-  rules: List<TzRules.Rule>,
+  rules: Array<TzRules.Rule>,
 }
 ```
 

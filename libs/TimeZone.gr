@@ -14,7 +14,6 @@
 module TimeZone
 
 from "@std/int64" include Int64
-from "@std/list" include List
 from "@std/number" include Number
 from "@std/string" include String
 from "@std/array" include Array
@@ -1783,21 +1782,19 @@ provide let offsetMinutesFixed = (zone: TimeZone) => {
   }
 }
 
-let zoneInfo = (z: Iana.Iana) => TzDatabase.findZone(ianaToName(z))
-
 let offsetSecondsOf = (info: ZoneInfo) => {
-  let fromTransitions = List.map(
+  let fromTransitions = Array.map(
     (tr: ZoneTransition) => tr.offsetSeconds,
     info.transitions
   )
   let fromTail = match (info.tail) {
-    None => [],
-    Some(tail) => List.map((rule: Rule) => {
+    None => [>],
+    Some(tail) => Array.map((rule: Rule) => {
       let save = rule.saveSeconds
       tail.stdOffsetSeconds + save
     }, tail.rules),
   }
-  List.unique(List.append(fromTransitions, fromTail))
+  Array.unique(Array.append(fromTransitions, fromTail))
 }
 
 /**
@@ -1806,14 +1803,14 @@ let offsetSecondsOf = (info: ZoneInfo) => {
  */
 provide let knownOffsets = (zone: TimeZone) => {
   match (zone) {
-    Utc => [0],
-    FixedOffset(minutes) => [minutes],
+    Utc => [> 0],
+    FixedOffset(minutes) => [> minutes],
     Iana(z) => {
-      match (zoneInfo(z)) {
-        None => [],
+      match (TzDatabase.findZone(ianaToName(z))) {
+        None => [>],
         Some(info) =>
-          List.unique(
-            List.map(
+          Array.unique(
+            Array.map(
               seconds => Number.trunc(seconds / 60),
               offsetSecondsOf(info)
             )
@@ -1828,11 +1825,11 @@ provide let knownOffsets = (zone: TimeZone) => {
  */
 provide let knownOffsetSeconds = (zone: TimeZone) => {
   match (zone) {
-    Utc => [0],
-    FixedOffset(minutes) => [minutes * 60],
+    Utc => [> 0],
+    FixedOffset(minutes) => [> minutes * 60],
     Iana(z) => {
-      match (zoneInfo(z)) {
-        None => [],
+      match (TzDatabase.findZone(ianaToName(z))) {
+        None => [>],
         Some(info) => offsetSecondsOf(info),
       }
     },
@@ -1872,7 +1869,7 @@ provide let transitionAt = (zone: TimeZone, instant: Instant) => {
         }: ZoneTransition,
       ),
     Iana(z) => {
-      match (zoneInfo(z)) {
+      match (TzDatabase.findZone(ianaToName(z))) {
         None =>
           Err(
             DateTimeError.UnsupportedZone(
@@ -1928,14 +1925,7 @@ provide let compare = (a: TimeZone, b: TimeZone) => {
     if (ra < rb) -1 else 1
   } else {
     match ((a, b)) {
-      (FixedOffset(x), FixedOffset(y)) =>
-        if (x == y) {
-          0
-        } else if (x < y) {
-          -1
-        } else {
-          1
-        },
+      (FixedOffset(x), FixedOffset(y)) => compare(x, y),
       (Iana(x), Iana(y)) => {
         compare(ianaToName(x), ianaToName(y))
       },

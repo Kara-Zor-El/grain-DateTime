@@ -30,7 +30,7 @@ record Tail {
   saveAtEnd: Number,
   stdOffsetSeconds: Number,
   format: String,
-  rules: List<TzRules.Rule>,
+  rules: Array<TzRules.Rule>,
 }
 ```
 
@@ -39,7 +39,7 @@ record Tail {
 ```grain
 record ZoneInfo {
   name: String,
-  transitions: List<ZoneTransition>,
+  transitions: Array<ZoneTransition>,
   tail: Option<Tail>,
 }
 ```

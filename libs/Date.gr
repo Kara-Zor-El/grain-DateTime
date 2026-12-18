@@ -156,16 +156,6 @@ provide let daysInMonthOf = (year, month) => {
   }
 }
 
-let epochDayOf = (year, month, day) => {
-  let y = if (month <= 2) year - 1 else year
-  let era = Number.floor(y / 400)
-  let yoe = y - era * 400
-  let m = month + (if (month > 2) -3 else 9)
-  let doy = Number.floor((153 * m + 2) / 5) + day - 1
-  let doe = yoe * 365 + Number.floor(yoe / 4) - Number.floor(yoe / 100) + doy
-  era * 146097 + doe - 719468
-}
-
 /**
  * Convert a date to the number of days since the unix epoch (1970-01-01), negative if the date is before the epoch.
  * 
@@ -177,7 +167,13 @@ let epochDayOf = (year, month, day) => {
  * @example assert toEpochDay({ year: 2024, month: 1, day: 1 }) == 19723
  */
 provide let toEpochDay = (date: Date) => {
-  epochDayOf(date.year, date.month, date.day)
+  let y = if (date.month <= 2) date.year - 1 else date.year
+  let era = Number.floor(y / 400)
+  let yoe = y - era * 400
+  let m = date.month + (if (date.month > 2) -3 else 9)
+  let doy = Number.floor((153 * m + 2) / 5) + date.day - 1
+  let doe = yoe * 365 + Number.floor(yoe / 4) - Number.floor(yoe / 100) + doy
+  era * 146097 + doe - 719468
 }
 
 /**
@@ -274,21 +270,9 @@ provide let make = (year, month, day, overflow=Reject: Overflow) => {
       Ok({ year, month, day }: Date)
     },
     Constrain => {
-      let m = if (month < 1) {
-        1
-      } else if (month > 12) {
-        12
-      } else {
-        month
-      }
+      let m = Number.clamp({ rangeStart: 1, rangeEnd: 12 }, month)
       let maxDay = daysInMonthOf(year, m)
-      let d = if (day < 1) {
-        1
-      } else if (day > maxDay) {
-        maxDay
-      } else {
-        day
-      }
+      let d = Number.clamp({ rangeStart: 1, rangeEnd: maxDay }, day)
       Ok({ year, month: m, day: d }: Date)
     },
   }
@@ -352,7 +336,7 @@ provide let weekday = (date: Date) => {
  * @example dayOfYear({ year: 2024, month: 1, day: 1 }) == 1
  */
 provide let dayOfYear = (date: Date) => {
-  toEpochDay(date) - epochDayOf(date.year, 1, 1) + 1
+  toEpochDay(date) - toEpochDay({ year: date.year, month: 1, day: 1 }) + 1
 }
 
 /**
@@ -477,13 +461,7 @@ provide let parse = (text: String) => {
 provide let compare = (a: Date, b: Date) => {
   let ad = toEpochDay(a)
   let bd = toEpochDay(b)
-  if (ad == bd) {
-    0
-  } else if (ad < bd) {
-    -1
-  } else {
-    1
-  }
+  compare(ad, bd)
 }
 
 /**

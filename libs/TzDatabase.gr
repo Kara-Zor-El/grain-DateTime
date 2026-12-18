@@ -5,6 +5,7 @@
  */
 module TzDatabase
 
+from "@std/array" include Array
 from "@std/bytes" include Bytes
 from "@std/int32" include Int32
 from "@std/int64" include Int64
@@ -32,12 +33,12 @@ provide record Tail {
   saveAtEnd: Number,
   stdOffsetSeconds: Number,
   format: String,
-  rules: List<Rule>,
+  rules: Array<Rule>,
 }
 
 provide record ZoneInfo {
   name: String,
-  transitions: List<ZoneTransition>,
+  transitions: Array<ZoneTransition>,
   tail: Option<Tail>,
 }
 
@@ -124,7 +125,7 @@ let decodeTransitions = (start, n) => {
     ]
     p += 14 + abbrevLen
   }
-  (List.reverse(items), p)
+  (Array.fromList(List.reverse(items)), p)
 }
 
 let decodeRule = p => {
@@ -183,7 +184,7 @@ let decodeTail = p => {
           saveAtEnd,
           stdOffsetSeconds,
           format,
-          rules: List.reverse(rules),
+          rules: Array.fromList(List.reverse(rules)),
         },
       ),
       q,
@@ -261,20 +262,11 @@ provide let findZone = name => {
   }
 }
 
-let rec lastTransition = xs => match (xs) {
-  [only] => only,
-  [_, ...rest] => lastTransition(rest),
-  [] => fail "empty transition list",
-}
-
-let tableTransition = (transitions: List<ZoneTransition>, epoch: Int64) => {
-  use Int64.{ (<=) as lte }
-  let rec go = (rest, best) => match (rest) {
-    [] => best,
-    [tr: ZoneTransition, ...xs] =>
-      if (lte(tr.epochSeconds, epoch)) go(xs, Some(tr)) else best,
-  }
-  go(transitions, None)
+let tableTransition = (transitions: Array<ZoneTransition>, epoch: Int64) => {
+  use Int64.{ (<=) }
+  Array.reduce((best, tr: ZoneTransition) => {
+    if (tr.epochSeconds <= epoch) Some(tr) else best
+  }, None, transitions)
 }
 
 let eventTransition = (tail: Tail, ev: RuleEvent) => {
@@ -290,9 +282,9 @@ let eventTransition = (tail: Tail, ev: RuleEvent) => {
 // Rules that still recur after the table. The save at the end of `lastYear`
 // repeats at the start of every later year when one cycle returns to it.
 let tailTransition = (tail: Tail, last: ZoneTransition, epoch: Int64) => {
-  use Int64.{ (<=) as lte, (>) as gt }
+  use Int64.{ (<=), (>) }
   let year = TzRules.yearOfEpoch(Int64.toNumber(epoch))
-  if (year <= tail.lastYear) {
+  if (Number.(<=)(year, tail.lastYear)) {
     last
   } else {
     let probe = TzRules.projectRules(
@@ -302,10 +294,11 @@ let tailTransition = (tail: Tail, last: ZoneTransition, epoch: Int64) => {
       tail.lastYear + 1,
       tail.lastYear + 1
     )
-    let mut endSave = tail.saveAtEnd
-    List.forEach((ev: RuleEvent) => {
-      endSave = ev.saveSeconds
-    }, probe)
+    let endSave = List.reduce(
+      (_, ev: RuleEvent) => ev.saveSeconds,
+      tail.saveAtEnd,
+      probe
+    )
     let stable = endSave == tail.saveAtEnd
     let fromYear = if (stable) {
       let prev = year - 1
@@ -320,14 +313,14 @@ let tailTransition = (tail: Tail, last: ZoneTransition, epoch: Int64) => {
       fromYear,
       year + 1
     )
-    let mut best = last
-    List.forEach((ev: RuleEvent) => {
+    List.reduce((best: ZoneTransition, ev: RuleEvent) => {
       let at = Int64.fromNumber(ev.epochSeconds)
-      if (gt(at, best.epochSeconds) && lte(at, epoch)) {
-        best = eventTransition(tail, ev)
+      if (at > best.epochSeconds && at <= epoch) {
+        eventTransition(tail, ev)
+      } else {
+        best
       }
-    }, events)
-    best
+    }, last, events)
   }
 }
 
@@ -336,14 +329,14 @@ let tailTransition = (tail: Tail, last: ZoneTransition, epoch: Int64) => {
  * Instants after the last transition follow the zone's recurring rules.
  */
 provide let transitionAt = (info: ZoneInfo, epochSeconds: Int64) => {
-  use Int64.{ (>) as gt }
+  use Int64.{ (>) }
   match (tableTransition(info.transitions, epochSeconds)) {
     None => None,
     Some(picked) => match (info.tail) {
       None => Some(picked),
       Some(tail) => {
-        let last = lastTransition(info.transitions)
-        if (gt(epochSeconds, last.epochSeconds)) {
+        let last = info.transitions[Array.length(info.transitions) - 1]
+        if (epochSeconds > last.epochSeconds) {
           Some(tailTransition(tail, last, epochSeconds))
         } else {
           Some(picked)

@@ -257,13 +257,7 @@ provide let compare = (a: Time, b: Time) => {
   use Int64.{ (<) }
   let an = toNanoOfDay(a)
   let bn = toNanoOfDay(b)
-  if (an == bn) {
-    0
-  } else if (an < bn) {
-    -1
-  } else {
-    1
-  }
+  compare(an, bn)
 }
 
 /**

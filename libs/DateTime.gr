@@ -7,7 +7,6 @@
 module DateTime
 
 from "@std/int64" include Int64
-from "@std/list" include List
 from "@std/number" include Number
 from "@std/string" include String
 from "@std/char" include Char
@@ -62,36 +61,27 @@ let minuteNanos = minutes => {
   Int64.fromNumber(minutes) * Time.nanosPerMinute
 }
 
-let rec lastNanos = xs => {
-  match (xs) {
-    [only] => only,
-    [_, ...rest] => lastNanos(rest),
-    [] => 0L,
-  }
-}
-
 /**
  * Instants at which this local time (as UTC nanoseconds) is actually observed
  * in the zone. Sorted ascending. Empty when it falls in a DST gap.
  */
 let instantsFor = (zone: TimeZone.TimeZone, local: Int64) => {
   use Int64.{ (-) }
-  let rec collect = (offsets, acc) => {
-    match (offsets) {
-      [] => acc,
-      [off, ...rest] => {
-        let cand = local - offsetNanos(off)
-        let acc2 = match (
-          TimeZone.offsetSecondsAt(zone, { epochNanos: cand, }: Instant.Instant)
-        ) {
-          Ok(actual) => if (actual == off) [cand, ...acc] else acc,
-          Err(_) => acc,
-        }
-        collect(rest, acc2)
+  let offsets = TimeZone.knownOffsetSeconds(zone)
+  let mut instants = [>]
+  Array.forEach(off => {
+    let cand = local - offsetNanos(off)
+    match (
+      TimeZone.offsetSecondsAt(zone, { epochNanos: cand, }: Instant.Instant)
+    ) {
+      Ok(actual) => if (actual == off) {
+        instants = Array.append(instants, [> cand])
       },
+      Err(_) => void,
     }
-  }
-  List.unique(List.sort(collect(TimeZone.knownOffsetSeconds(zone), [])))
+  }, offsets)
+  Array.sort(instants)
+  Array.unique(instants)
 }
 
 let instantOf = (nanos: Int64) => { epochNanos: nanos, }: Instant.Instant
@@ -118,63 +108,57 @@ let resolveLocal = (
     },
     TimeZone.Iana(_) => {
       let instants = instantsFor(zone, local)
-      match (instants) {
-        [only] => Ok(instantOf(only)),
-        [first, ..._] => {
-          match (disambiguation) {
-            Later => Ok(instantOf(lastNanos(instants))),
-            Reject =>
-              Err(DateTimeError.Ambiguous("Local time is ambiguous in zone")),
-            Earlier | Compatible => Ok(instantOf(first)),
-          }
-        },
-        [] => {
-          match (disambiguation) {
-            Reject =>
-              Err(DateTimeError.Skipped("Local time skipped by DST gap")),
-            _ => {
-              let before = Int64.(-)(local, Time.nanosPerDay)
-              let after = local + Time.nanosPerDay
-              match (
-                (
-                  TimeZone.offsetSecondsAt(zone, instantOf(before)),
-                  TimeZone.offsetSecondsAt(zone, instantOf(after)),
-                )
-              ) {
-                (Ok(offBefore), Ok(offAfter)) => {
-                  let delta = offAfter - offBefore
-                  if (delta == 0) {
+      let n = Array.length(instants)
+      if (n == 1) {
+        Ok(instantOf(instants[0]))
+      } else if (n > 1) {
+        match (disambiguation) {
+          Later => Ok(instantOf(instants[n - 1])),
+          Reject =>
+            Err(DateTimeError.Ambiguous("Local time is ambiguous in zone")),
+          Earlier | Compatible => Ok(instantOf(instants[0])),
+        }
+      } else {
+        match (disambiguation) {
+          Reject => Err(DateTimeError.Skipped("Local time skipped by DST gap")),
+          _ => {
+            let before = Int64.(-)(local, Time.nanosPerDay)
+            let after = local + Time.nanosPerDay
+            match (
+              (
+                TimeZone.offsetSecondsAt(zone, instantOf(before)),
+                TimeZone.offsetSecondsAt(zone, instantOf(after)),
+              )
+            ) {
+              (Ok(offBefore), Ok(offAfter)) => {
+                let delta = offAfter - offBefore
+                if (delta == 0) {
+                  Err(DateTimeError.Skipped("Local time skipped by DST gap"))
+                } else {
+                  let shiftBy = match (disambiguation) {
+                    Earlier => 0 - delta,
+                    _ => delta,
+                  }
+                  let shifted = instantsFor(
+                    zone,
+                    local + Int64.fromNumber(shiftBy) * Time.nanosPerSecond
+                  )
+                  let m = Array.length(shifted)
+                  if (m == 0) {
                     Err(DateTimeError.Skipped("Local time skipped by DST gap"))
                   } else {
-                    let shiftBy = match (disambiguation) {
-                      Earlier => 0 - delta,
-                      _ => delta,
+                    let chosen = match (disambiguation) {
+                      Earlier => shifted[0],
+                      _ => shifted[m - 1],
                     }
-                    let shifted = instantsFor(
-                      zone,
-                      local + Int64.fromNumber(shiftBy) * Time.nanosPerSecond
-                    )
-                    match (shifted) {
-                      [] =>
-                        Err(
-                          DateTimeError.Skipped("Local time skipped by DST gap"),
-                        ),
-                      [head, ..._] => {
-                        let chosen = match (disambiguation) {
-                          Earlier => head,
-                          _ => lastNanos(shifted),
-                        }
-                        Ok(instantOf(chosen))
-                      },
-                    }
+                    Ok(instantOf(chosen))
                   }
-                },
-                _ =>
-                  Err(DateTimeError.Skipped("Local time skipped by DST gap")),
-              }
-            },
-          }
-        },
+                }
+              },
+              _ => Err(DateTimeError.Skipped("Local time skipped by DST gap")),
+            }
+          },
+        }
       }
     },
   }
@@ -204,15 +188,16 @@ let resolveAtOffset = (
       }
     },
     TimeZone.Iana(_) => {
-      let hits = List.filter(nanos => {
+      let hits = Array.filter(nanos => {
         match (TimeZone.offsetAt(zone, instantOf(nanos))) {
           Ok(off) => off == offsetMinutes,
           Err(_) => false,
         }
       }, instantsFor(zone, local))
-      match (hits) {
-        [] => Err(DateTimeError.Ambiguous("Offset does not match time zone")),
-        [head, ..._] => Ok(instantOf(head)),
+      if (Array.length(hits) == 0) {
+        Err(DateTimeError.Ambiguous("Offset does not match time zone"))
+      } else {
+        Ok(instantOf(hits[0]))
       }
     },
   }

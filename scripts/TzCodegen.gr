@@ -59,7 +59,7 @@ let writeAscii = (s, buf) => {
 
 let encodeTail = (name, tail: Tail, raw) => {
   let rules = tail.rules
-  let n = List.length(rules)
+  let n = Array.length(rules)
   if (n > 255) fail "too many tail rules: " ++ name
   if (
     !Number.isInteger(tail.saveAtEnd)
@@ -75,7 +75,7 @@ let encodeTail = (name, tail: Tail, raw) => {
   Buffer.addInt32(Int32.fromNumber(tail.stdOffsetSeconds), raw)
   Buffer.addUint8(Uint8.fromNumber(flen), raw)
   writeAscii(tail.format, raw)
-  List.forEach((rule: Rule) => {
+  Array.forEach((rule: Rule) => {
     let llen = String.length(rule.letter)
     if (llen > 255) fail "letter too long: " ++ name
     Buffer.addInt32(Int32.fromNumber(rule.fromYear), raw)
@@ -110,7 +110,7 @@ let encodeZone = (z: ZoneData) => {
       fail "fractional offset in " ++ z.name
     }
     let alen = String.length(tr.abbrev)
-    if (String.length(tr.abbrev) > 255) fail "abbrev too long: " ++ tr.abbrev
+    if (alen > 255) fail "abbrev too long: " ++ tr.abbrev
     Buffer.addInt64(Int64.fromNumber(tr.epochSeconds), raw)
     Buffer.addInt32(Int32.fromNumber(tr.offsetSeconds), raw)
     Buffer.addUint8(if (tr.isDst) 1us else 0us, raw)
@@ -126,12 +126,14 @@ let encodeZone = (z: ZoneData) => {
 
 let encodeLink = ((src, dest)) => {
   let raw = Buffer.make(64)
-  if (String.length(src) > 65535 || String.length(dest) > 65535) {
+  let slen = String.length(src)
+  let dlen = String.length(dest)
+  if (slen > 65535 || dlen > 65535) {
     fail "link name too long: " ++ src
   }
-  Buffer.addUint16(Uint16.fromNumber(String.length(src)), raw)
+  Buffer.addUint16(Uint16.fromNumber(slen), raw)
   writeAscii(src, raw)
-  Buffer.addUint16(Uint16.fromNumber(String.length(dest)), raw)
+  Buffer.addUint16(Uint16.fromNumber(dlen), raw)
   writeAscii(dest, raw)
   Buffer.toBytes(raw)
 }
@@ -170,7 +172,7 @@ let renderHex = bytes => {
       n = 0
     }
   }
-  if (String.length(part) > 0) parts = [part, ...parts]
+  if (!String.isEmpty(part)) parts = [part, ...parts]
   List.join("", List.reverse(parts))
 }
 
@@ -256,12 +258,15 @@ let splice = (source: String, block: String) => {
 match (Process.argv()) {
   Err(err) => print("argv error: " ++ toString(err)),
   Ok(args) => {
-    let mut tzDir = "libs/tzdata"
-    let mut outPath = "libs/generated/TzTable.gr"
-    let mut timeZonePath = "libs/TimeZone.gr"
-    if (Array.length(args) >= 2) tzDir = args[1]
-    if (Array.length(args) >= 3) outPath = args[2]
-    if (Array.length(args) >= 4) timeZonePath = args[3]
+    let tzDir = if (Array.length(args) >= 2) args[1] else "libs/tzdata"
+    let outPath = if (Array.length(args) >= 3)
+      args[2]
+    else
+      "libs/generated/TzTable.gr"
+    let timeZonePath = if (Array.length(args) >= 4)
+      args[3]
+    else
+      "libs/TimeZone.gr"
     print(
       "tzdir=" ++ tzDir ++ " table=" ++ outPath ++ " timezone=" ++ timeZonePath
     )
