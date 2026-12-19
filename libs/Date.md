@@ -874,3 +874,43 @@ Returns:
 | ---------------------------------------------- | ------------- |
 | `Result<Weekday, DateTimeError.DateTimeError>` | : The weekday |
 
+#### Date.Weekday.**toString**
+
+```grain
+toString: (day: Weekday) => String
+```
+
+Convert a weekday to a string.
+
+Parameters:
+
+| param | type      | description |
+| ----- | --------- | ----------- |
+| `day` | `Weekday` | The weekday |
+
+Returns:
+
+| type     | description  |
+| -------- | ------------ |
+| `String` | : The string |
+
+#### Date.Weekday.**fromString**
+
+```grain
+fromString: (s: String) => Result<Weekday, DateTimeError.DateTimeError>
+```
+
+Convert a string to a weekday.
+
+Parameters:
+
+| param | type     | description |
+| ----- | -------- | ----------- |
+| `s`   | `String` | The string  |
+
+Returns:
+
+| type                                           | description   |
+| ---------------------------------------------- | ------------- |
+| `Result<Weekday, DateTimeError.DateTimeError>` | : The weekday |
+

@@ -1,0 +1,56 @@
+module DateExample
+
+from "../libs/Date.gr" include Date
+from "../libs/Period.gr" include Period
+use Date.{ (+) }
+
+match (Date.parse("2024-06-15")) {
+  Ok(date) => {
+    print("date: " ++ Date.toString(date))
+    print("weekday: " ++ Date.Weekday.toString(Date.weekday(date)))
+    print("day of year: " ++ toString(Date.dayOfYear(date)))
+    print("days in month: " ++ toString(Date.daysInMonth(date)))
+    print("leap year: " ++ toString(Date.isLeapYear(date)))
+    let iso = Date.isoWeek(date)
+    print(
+      "iso week: "
+        ++ toString(iso.year)
+        ++ "-W"
+        ++ toString(iso.week)
+        ++ "-"
+        ++ toString(Date.Weekday.toNumber(iso.day))
+    )
+  },
+  Err(err) => print(err),
+}
+
+// 1900 is not a leap year. 2000 is.
+match (Date.make(1900, 2, 29)) {
+  Ok(_) => print("1900-02-29 accepted"),
+  Err(_) => print("1900-02-29 rejected"),
+}
+match (Date.make(2000, 2, 29)) {
+  Ok(date) => print(Date.toString(date) ++ " accepted"),
+  Err(_) => print("2000-02-29 rejected"),
+}
+
+// Week 1 of 2024 starts on Monday, January 1.
+match (Date.fromIsoWeek(2024, 1)) {
+  Ok(date) => print("2024-W01-1: " ++ Date.toString(date)),
+  Err(err) => print(err),
+}
+
+// Adding a month keeps the day when it exists, and clamps it when it does not.
+match ((Date.make(2024, 1, 31), Period.make(months=1))) {
+  (Ok(date), Ok(period)) =>
+    print("2024-01-31 plus one month: " ++ Date.toString(date + period)),
+  _ => print("could not build the date or the period"),
+}
+
+match ((Date.make(2024, 1, 1), Date.make(2024, 6, 15))) {
+  (Ok(start), Ok(end)) => {
+    let days = Date.toEpochDay(end) - Date.toEpochDay(start)
+    print("days from 2024-01-01 to 2024-06-15: " ++ toString(days))
+  },
+  _ => print("could not build the dates"),
+}

@@ -1,0 +1,49 @@
+module IntervalExample
+
+from "../libs/DateTime.gr" include DateTime
+from "../libs/Duration.gr" include Duration
+from "../libs/Interval.gr" include Interval
+from "../libs/TimeZone.gr" include TimeZone
+
+// NOTE: If we were to change this to a different timezone, the printing would be in UTC but the checking would still be in the original timezone.
+let at = (hour, minute) =>
+  DateTime.of(2024, 6, 15, hour, minute, zone=Some(TimeZone.utc))
+
+match ((at(9, 0), at(10, 0), at(9, 30), at(11, 0))) {
+  (Ok(nine), Ok(ten), Ok(nineThirty), Ok(eleven)) => {
+    match (
+      (
+        Interval.between(nine, ten),
+        Interval.between(nineThirty, eleven),
+        Interval.between(ten, eleven),
+      )
+    ) {
+      (Ok(morning), Ok(overlapping), Ok(following)) => {
+        print("morning: " ++ Interval.toString(morning))
+        print("length: " ++ Duration.toISOString(Interval.duration(morning)))
+        match (Interval.contains(morning, nineThirty)) {
+          Ok(inside) => print("09:30 is inside: " ++ toString(inside)),
+          Err(err) => print(err),
+        }
+        match (Interval.contains(morning, ten)) {
+          Ok(inside) => print("10:00 is inside: " ++ toString(inside)),
+          Err(err) => print(err),
+        }
+        print(
+          "overlaps 09:30-11:00: "
+            ++ toString(Interval.overlaps(morning, overlapping))
+        )
+        print(
+          "adjacent to 10:00-11:00: "
+            ++ toString(Interval.isAdjacent(morning, following))
+        )
+        print(
+          "overlaps 10:00-11:00: "
+            ++ toString(Interval.overlaps(morning, following))
+        )
+      },
+      _ => print("could not build the intervals"),
+    }
+  },
+  _ => print("could not build the date-times"),
+}

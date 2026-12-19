@@ -108,6 +108,37 @@ provide module Weekday {
     7 => Ok(Sun),
     _ => Err(DateTimeError.InvalidDate("ISO day of week out of range")),
   }
+
+  /**
+   * Convert a weekday to a string.
+   * @param day: The weekday
+   * @returns: The string
+   */
+  provide let toString = (day: Weekday) => match (day) {
+    Mon => "Monday",
+    Tue => "Tuesday",
+    Wed => "Wednesday",
+    Thu => "Thursday",
+    Fri => "Friday",
+    Sat => "Saturday",
+    Sun => "Sunday",
+  }
+
+  /**
+   * Convert a string to a weekday.
+   * @param s: The string
+   * @returns: The weekday
+   */
+  provide let fromString = (s: String) => match (s) {
+    "Monday" => Ok(Mon),
+    "Tuesday" => Ok(Tue),
+    "Wednesday" => Ok(Wed),
+    "Thursday" => Ok(Thu),
+    "Friday" => Ok(Fri),
+    "Saturday" => Ok(Sat),
+    "Sunday" => Ok(Sun),
+    _ => Err(DateTimeError.InvalidDate("Invalid weekday string")),
+  }
 }
 
 /**

@@ -1,0 +1,77 @@
+module DurationExample
+
+from "../libs/DateTime.gr" include DateTime
+from "../libs/Duration.gr" include Duration
+from "../libs/Period.gr" include Period
+from "../libs/TimeZone.gr" include TimeZone
+
+match (Duration.parse("P1Y2M3DT4H5M6S")) {
+  Ok(duration) => print(Duration.toISOString(duration)),
+  Err(err) => print(err),
+}
+
+match (Duration.parse("-PT90M")) {
+  Ok(duration) => print(Duration.toISOString(duration)),
+  Err(err) => print(err),
+}
+
+match (Duration.make(hours=1, minutes=30)) {
+  Ok(duration) => print(Duration.toISOString(duration)),
+  Err(err) => print(err),
+}
+
+let newYork = TimeZone.America.newYork
+match (DateTime.of(2024, 3, 10, 1, 30, zone=Some(newYork))) {
+  Ok(dt) => {
+    match ((Period.make(days=1), Duration.make(hours=24))) {
+      (Ok(day), Ok(hours)) => {
+        match (DateTime.addPeriod(dt, day)) {
+          Ok(later) => print("plus one day: " ++ DateTime.toString(later)),
+          Err(err) => print(err),
+        }
+        match (DateTime.addDuration(dt, hours)) {
+          Ok(later) => print("plus 24 hours: " ++ DateTime.toString(later)),
+          Err(err) => print(err),
+        }
+      },
+      _ => print("could not build the day or the duration"),
+    }
+  },
+  Err(err) => print(err),
+}
+
+match (DateTime.of(2024, 3, 10, 1, 30)) {
+  Ok(dt) => {
+    match ((Period.make(days=1), Duration.make(hours=24))) {
+      (Ok(day), Ok(hours)) => {
+        match (DateTime.addPeriod(dt, day)) {
+          Ok(later) =>
+            print("unzoned plus one day: " ++ DateTime.toString(later)),
+          Err(err) => print(err),
+        }
+        match (DateTime.addDuration(dt, hours)) {
+          Ok(later) =>
+            print("unzoned plus 24 hours: " ++ DateTime.toString(later)),
+          Err(err) => print(err),
+        }
+      },
+      _ => print("could not build the day or the duration"),
+    }
+  },
+  Err(err) => print(err),
+}
+
+match (
+  (
+    DateTime.of(2024, 1, 31, 9, 30, zone=Some(TimeZone.America.toronto)),
+    Period.make(months=1),
+  )
+) {
+  (Ok(dt), Ok(period)) => {
+    match (DateTime.addPeriod(dt, period)) {
+      Ok(later) => print("plus one month: " ++ DateTime.toString(later)),
+      Err(err) => print(err),
+    }
+  },
+  _ => print("could not build the date-time or the period"),
+}
